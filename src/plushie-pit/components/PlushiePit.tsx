@@ -121,7 +121,7 @@ export function PlushiePit({
     if (introPhase === 'loading') {
       const t = window.setTimeout(() => {
         setIntroPhase((p) => (p === 'loading' ? 'playing' : p));
-      }, 360);
+      }, 2500);
       return () => window.clearTimeout(t);
     }
     if (introPhase === 'playing') {

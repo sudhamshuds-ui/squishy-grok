@@ -246,6 +246,9 @@ export function PlushieScene({
 
   const registerHandle = useCallback((id: number, handle: PlushieRuntimeHandle) => {
     handlesRef.current.set(id, handle);
+  }, []);
+
+  const handleVisualReady = useCallback(() => {
     if (!heroReadyFiredRef.current) {
       heroReadyFiredRef.current = true;
       onHeroReadyRef.current?.();
@@ -1412,6 +1415,7 @@ export function PlushieScene({
             config={config}
             registerHandle={registerHandle}
             unregisterHandle={unregisterHandle}
+            onVisualReady={handleVisualReady}
           />
         ))}
       </Physics>

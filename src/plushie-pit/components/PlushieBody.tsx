@@ -1,4 +1,13 @@
-import { Component, memo, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  Component,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 import * as THREE from 'three';
 import { useGLTF } from '@react-three/drei';
 import { BallCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
@@ -90,6 +99,7 @@ interface PlushieBodyProps {
   config: PhysicsSquishConfig;
   registerHandle: (id: number, handle: PlushieRuntimeHandle) => void;
   unregisterHandle: (id: number) => void;
+  onVisualReady?: () => void;
 }
 
 class GlbErrorBoundary extends Component<
@@ -158,12 +168,14 @@ function GlbPlushieMesh({
   squishUniforms,
   meshScale,
   expressionRigRef,
+  onMeshReady,
 }: {
   source: GlbModelSource;
   preset: PlushieMaterialPreset;
   squishUniforms: SquishUniforms;
   meshScale: number;
   expressionRigRef: { current: ExpressionRig | null };
+  onMeshReady?: () => void;
 }) {
   const gltf = useGLTF(source.url);
 
@@ -270,12 +282,13 @@ function GlbPlushieMesh({
 
   useEffect(() => {
     expressionRigRef.current = built.rig;
+    onMeshReady?.();
     return () => {
       expressionRigRef.current = null;
       built.bodyMaterial.dispose();
       built.eyeMaterial.dispose();
     };
-  }, [built, expressionRigRef]);
+  }, [built, expressionRigRef, onMeshReady]);
 
   return (
     <primitive
@@ -292,10 +305,12 @@ export const PlushieBody = memo(function PlushieBody({
   config,
   registerHandle,
   unregisterHandle,
+  onVisualReady,
 }: PlushieBodyProps) {
   const bodyRef = useRef<RapierRigidBody | null>(null);
   const visualGroupRef = useRef<THREE.Group | null>(null);
   const expressionRigRef = useRef<ExpressionRig | null>(null);
+  const handleRef = useRef<PlushieRuntimeHandle | null>(null);
 
   const visualRadius = definition.baseRadius * instance.scaleJitter;
   const colliderRadius = visualRadius * definition.colliderRatio;
@@ -329,6 +344,17 @@ export const PlushieBody = memo(function PlushieBody({
     };
   }, [proceduralMaterial]);
 
+  const handleMeshReady = useCallback(() => {
+    // Restart elastic pop-in curve from 0.01 the exact frame the GLB resolves from Suspense
+    if (handleRef.current) {
+      handleRef.current.spawnedAt = performance.now() * 0.001;
+    }
+    if (visualGroupRef.current) {
+      visualGroupRef.current.scale.setScalar(0.01);
+    }
+    onVisualReady?.();
+  }, [onVisualReady]);
+
   // Register handle with PlushieScene's physics, squish, and reactive expression loop
   useEffect(() => {
     const body = bodyRef.current;
@@ -348,7 +374,7 @@ export const PlushieBody = memo(function PlushieBody({
       bounceColor,
       meshScale,
       visualRadius,
-      spawnedAt: instance.spawnedAt,
+      spawnedAt: nowSec,
       expressionRigRef,
       currentExpr: initialIdle,
       idleExpr: initialIdle,
@@ -369,22 +395,28 @@ export const PlushieBody = memo(function PlushieBody({
       squashAxis: new THREE.Vector3(0, 1, 0),
     };
 
+    handleRef.current = handle;
     registerHandle(instance.id, handle);
+    if (definition.source.type !== 'glb') {
+      onVisualReady?.();
+    }
     return () => {
+      handleRef.current = null;
       unregisterHandle(instance.id);
     };
   }, [
     instance.id,
     instance.spawnPosition,
     instance.spawnVelocity,
-    instance.spawnedAt,
     squishUniforms,
+    definition.source.type,
     definition.material.subsurfaceColor,
     definition.material.color,
     meshScale,
     visualRadius,
     registerHandle,
     unregisterHandle,
+    onVisualReady,
   ]);
 
   // Keep damping synced dynamically when user adjusts the Physics Tuner
@@ -434,6 +466,7 @@ export const PlushieBody = memo(function PlushieBody({
                 squishUniforms={squishUniforms}
                 meshScale={meshScale}
                 expressionRigRef={expressionRigRef}
+                onMeshReady={handleMeshReady}
               />
             </Suspense>
           </GlbErrorBoundary>
