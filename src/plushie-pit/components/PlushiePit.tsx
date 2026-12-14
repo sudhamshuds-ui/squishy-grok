@@ -291,6 +291,7 @@ export function PlushiePit({
           camera={{ position: [0, -0.32, 12.6], fov: 34, near: 0.1, far: 50 }}
           gl={{
             antialias: true,
+            stencil: false,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.04,

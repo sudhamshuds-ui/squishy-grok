@@ -11,7 +11,7 @@ export default defineConfig({
           groups: [
             { name: 'rapier', test: /node_modules\/(@dimforge|@react-three\/rapier)/ },
             { name: 'three', test: /node_modules\/(three|@react-three\/fiber|@react-three\/drei|three-stdlib)/ },
-            { name: 'ui', test: /node_modules\/(@base-ui|@number-flow|clsx)/ },
+            { name: 'ui', test: /node_modules\/(@number-flow|clsx)/ },
           ],
         },
       },

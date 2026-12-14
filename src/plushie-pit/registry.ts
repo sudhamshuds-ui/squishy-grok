@@ -235,12 +235,30 @@ export const DEFAULT_PLUSHIE_REGISTRY: PlushieDefinition[] = [
   },
 ];
 
-// Preload the 6 core smooth Grok Bot GLB assets so spawning is instant
-const preloadedUrls = new Set<string>();
-for (const def of DEFAULT_PLUSHIE_REGISTRY) {
-  if (def.source.type === 'glb' && !preloadedUrls.has(def.source.url)) {
-    preloadedUrls.add(def.source.url);
-    useGLTF.preload(def.source.url);
+// Prioritize hero orb GLB immediately so Frame 1 pops in fast; warm the other 5 GLBs during idle time
+const HERO_GLB_URL = '/models/grok_orb.glb';
+useGLTF.preload(HERO_GLB_URL);
+
+const secondaryGlbUrls = Array.from(
+  new Set(
+    DEFAULT_PLUSHIE_REGISTRY.filter(
+      (def): def is PlushieDefinition & { source: { type: 'glb'; url: string } } =>
+        def.source.type === 'glb' && def.source.url !== HERO_GLB_URL,
+    ).map((def) => def.source.url),
+  ),
+);
+
+if (typeof window !== 'undefined' && secondaryGlbUrls.length > 0) {
+  const warmSecondary = () => {
+    for (const url of secondaryGlbUrls) {
+      useGLTF.preload(url);
+    }
+  };
+  if ('requestIdleCallback' in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback(warmSecondary, { timeout: 600 });
+  } else {
+    globalThis.setTimeout(warmSecondary, 350);
   }
 }
 

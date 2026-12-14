@@ -630,10 +630,11 @@ export function PlushieScene({
     for (let i = 0; i < count; i++) {
       const h = handles[i];
       const uniforms = h.squishUniforms;
-      const mass = Math.max(0.15, h.body.mass());
+      const mass = h.cachedMass;
       const invMeshScale = 1 / Math.max(0.05, h.meshScale);
       const lvInit = h.body.linvel();
       _tmpVel.set(lvInit.x, lvInit.y, lvInit.z);
+      const avInit = h.body.angvel();
 
       const isSoloHero = count === 1;
 
@@ -649,7 +650,6 @@ export function PlushieScene({
         );
 
         // Curious, organic look-around head turn (pauses softly at each glance; yields to cursor when hovering)
-        const av = h.body.angvel();
         let lookYaw = 0;
         let lookPitch = 0;
         if (!reduceMotion && cursor.activity < 0.12) {
@@ -665,9 +665,9 @@ export function PlushieScene({
         const upAlignZ = _tmpUp.x * _worldUp.y - _tmpUp.y * _worldUp.x;
         h.body.applyTorqueImpulse(
           {
-            x: (_tmpCross.x * 4.4 - av.x * 0.85) * mass * dt,
-            y: (_tmpCross.y * 4.4 - av.y * 0.85) * mass * dt,
-            z: (_tmpCross.z * 3.0 + upAlignZ * 2.2 - av.z * 0.85) * mass * dt,
+            x: (_tmpCross.x * 4.4 - avInit.x * 0.85) * mass * dt,
+            y: (_tmpCross.y * 4.4 - avInit.y * 0.85) * mass * dt,
+            z: (_tmpCross.z * 3.0 + upAlignZ * 2.2 - avInit.z * 0.85) * mass * dt,
           },
           true,
         );
@@ -803,7 +803,6 @@ export function PlushieScene({
           _tmpForward.set(0, 0, 1).applyQuaternion(h.worldQuat);
           const fz = _tmpForward.z;
           if (fz < 0.62) {
-            const av = h.body.angvel();
             _tmpCross.crossVectors(_tmpForward, _worldForward);
             if (fz < 0 && _tmpCross.lengthSq() < 0.06) {
               _tmpCross.y += h.id % 2 === 0 ? 0.85 : -0.85;
@@ -812,8 +811,8 @@ export function PlushieScene({
             const frontStrength = (0.95 + excess * 3.1) * Math.min(1, excess * 2.2);
             h.body.applyTorqueImpulse(
               {
-                x: (_tmpCross.x * frontStrength - av.x * 0.18) * mass * dt,
-                y: (_tmpCross.y * frontStrength - av.y * 0.18) * mass * dt,
+                x: (_tmpCross.x * frontStrength - avInit.x * 0.18) * mass * dt,
+                y: (_tmpCross.y * frontStrength - avInit.y * 0.18) * mass * dt,
                 z: 0,
               },
               true,
@@ -1140,8 +1139,7 @@ export function PlushieScene({
       // 3h. Reactive 3D Expressions (11 shapes) + Varied Floating Moods + Organic Blink
       const rig = h.expressionRigRef.current;
       if (rig) {
-        const av = h.body.angvel();
-        const angSpeed = Math.hypot(av.x, av.y, av.z);
+        const angSpeed = Math.hypot(avInit.x, avInit.y, avInit.z);
         const isGrabbed = cursor.isDragging && cursor.grabbedId === h.id;
         // Direct close poke vs gentle petting hover
         const isPoked = cursor.activity > 0.25 && cursorProximity > 0.56;

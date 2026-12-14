@@ -65,6 +65,8 @@ export interface PlushieRuntimeHandle {
   /** Bright luminous color this bot bounces onto neighboring Grok Bots. */
   bounceColor: THREE.Color;
   /** Scale factor between visualGroup space and mesh vertex space (visualRadius for unit-radius GLBs, 1.0 for procedural). */
+  /** Cached immutable Rapier rigid-body mass (avoids per-frame WASM calls). */
+  cachedMass: number;
   meshScale: number;
   visualRadius: number;
   spawnedAt: number;
@@ -372,6 +374,7 @@ export const PlushieBody = memo(function PlushieBody({
       visualGroup,
       squishUniforms,
       bounceColor,
+      cachedMass: Math.max(0.15, body.mass()),
       meshScale,
       visualRadius,
       spawnedAt: nowSec,
