@@ -97,13 +97,29 @@
   padding-bottom: clamp(22px, 6%, 44px);
   box-sizing: border-box;
   border-radius: 32px;
-  border: 1.5px dashed rgba(28, 25, 23, 0.14);
   background: transparent;
+  color: rgba(28, 25, 23, 0.16);
   transform: translateY(var(--plushie-cavity-cy, -28px));
-  transition: border-color 220ms var(--plushie-ease-out);
+  transition: color 220ms var(--plushie-ease-out);
+}
+
+.plushie-empty-frame-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.plushie-frame-draw-mask {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
 }
 
 .plushie-empty-text {
+  position: relative;
+  z-index: 1;
   margin: 0;
   font-size: 12px;
   font-weight: 500;
@@ -126,6 +142,65 @@
 
   .plushie-cue-touch {
     display: inline;
+  }
+}
+
+/* ============================================================================
+   Choreographed 3-Frame Entrance (Hero Bot -> Box Draw -> Prompt -> Dock)
+   ============================================================================ */
+.plushie-pit-root[data-intro='loading'] .plushie-frame-draw-mask {
+  stroke-dashoffset: 1;
+}
+
+.plushie-pit-root[data-intro='loading'] .plushie-empty-text {
+  opacity: 0;
+}
+
+.plushie-pit-root[data-intro='loading'] .plushie-dock-anchor {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.plushie-pit-root[data-intro='playing'] .plushie-frame-draw-mask {
+  animation: plushie-frame-draw 760ms cubic-bezier(0.22, 1, 0.36, 1) 520ms both;
+}
+
+.plushie-pit-root[data-intro='playing'] .plushie-empty-text {
+  animation: plushie-prompt-arrive 380ms var(--plushie-ease-out) 1020ms both;
+}
+
+.plushie-pit-root[data-intro='playing'] .plushie-dock-anchor {
+  animation: plushie-dock-arrive 420ms var(--plushie-ease-out) 1240ms both;
+}
+
+@keyframes plushie-frame-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes plushie-prompt-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes plushie-dock-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -430,7 +505,7 @@
 }
 
 .plushie-pit-root[data-theme='dark'] .plushie-empty-frame {
-  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.16);
   background: transparent;
 }
 
@@ -829,6 +904,15 @@
   .plushie-empty-cue.is-visible {
     transform: none;
     transition: opacity 140ms ease;
+  }
+
+  .plushie-pit-root[data-intro='playing'] .plushie-frame-draw-mask,
+  .plushie-pit-root[data-intro='playing'] .plushie-empty-text,
+  .plushie-pit-root[data-intro='playing'] .plushie-dock-anchor {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+    transform: none;
   }
 
   .plushie-tuner,

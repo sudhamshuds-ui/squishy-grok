@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import clsx from 'clsx';
@@ -26,6 +26,8 @@ interface TapRipple {
   y: number;
 }
 
+type IntroPhase = 'loading' | 'playing' | 'done';
+
 const HERO_GROK_ID = 'grok-orb-indigo';
 
 function createHeroPlushie(registry: PlushieDefinition[], id: number): PlushieInstance {
@@ -33,9 +35,9 @@ function createHeroPlushie(registry: PlushieDefinition[], id: number): PlushieIn
   return {
     id,
     definitionId: heroDef.id,
-    spawnPosition: [0, 0.14, 0.12],
+    spawnPosition: [0, 0.14, 0.14],
     spawnRotation: [0, 0, 0],
-    spawnVelocity: [0.16, 0.08, 0],
+    spawnVelocity: [0, 0, 0],
     scaleJitter: 1.06,
     spawnedAt: performance.now() * 0.001,
   };
@@ -77,6 +79,7 @@ export function PlushiePit({
     [initialConfig],
   );
 
+  const frameMaskId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [plushies, setPlushies] = useState<PlushieInstance[]>(() => [
     createHeroPlushie(safeRegistry, 1),
@@ -85,6 +88,13 @@ export function PlushiePit({
   const [clearing, setClearing] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [ripples, setRipples] = useState<TapRipple[]>([]);
+  const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({ w: 470, h: 557 });
+  const [introPhase, setIntroPhase] = useState<IntroPhase>(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'done'
+      : 'loading',
+  );
 
   const nextIdRef = useRef(2);
   const nextRippleIdRef = useRef(1);
@@ -94,6 +104,9 @@ export function PlushiePit({
   const showStarterCue = plushies.length <= 1 && !clearing;
   const isFull = plushies.length >= safeMaxCount;
   const activeAutoFill = autoFilling && !isFull && !clearing;
+  // Survives mid-flight interruption: spawning or auto-filling immediately finishes the intro
+  const effectiveIntroPhase: IntroPhase =
+    plushies.length > 1 || activeAutoFill ? 'done' : introPhase;
 
   useEffect(() => {
     return () => {
@@ -101,6 +114,26 @@ export function PlushiePit({
         window.clearTimeout(clearTimerRef.current);
       }
     };
+  }, []);
+
+  // Fallback safeguard so intro always starts even if WebGL mount is delayed
+  useEffect(() => {
+    if (introPhase === 'loading') {
+      const t = window.setTimeout(() => {
+        setIntroPhase((p) => (p === 'loading' ? 'playing' : p));
+      }, 360);
+      return () => window.clearTimeout(t);
+    }
+    if (introPhase === 'playing') {
+      const t = window.setTimeout(() => {
+        setIntroPhase('done');
+      }, 1720);
+      return () => window.clearTimeout(t);
+    }
+  }, [introPhase]);
+
+  const handleHeroReady = useCallback(() => {
+    setIntroPhase((p) => (p === 'loading' ? 'playing' : p));
   }, []);
 
   // Notify parent when count changes
@@ -213,13 +246,17 @@ export function PlushiePit({
     setDarkMode((prev) => !prev);
   }, []);
 
-  // Project exact 3D invisible bounding-box dimensions into CSS vars (zero React re-renders)
+  // Project exact 3D invisible bounding-box dimensions into CSS vars & SVG viewBox
   const handleBoundsProject = useCallback((bounds: ProjectedCavityBounds) => {
     const el = rootRef.current;
-    if (!el) return;
-    el.style.setProperty('--plushie-cavity-w', `${bounds.width.toFixed(1)}px`);
-    el.style.setProperty('--plushie-cavity-h', `${bounds.height.toFixed(1)}px`);
-    el.style.setProperty('--plushie-cavity-cy', `${bounds.centerYOffset.toFixed(1)}px`);
+    if (el) {
+      el.style.setProperty('--plushie-cavity-w', `${bounds.width.toFixed(1)}px`);
+      el.style.setProperty('--plushie-cavity-h', `${bounds.height.toFixed(1)}px`);
+      el.style.setProperty('--plushie-cavity-cy', `${bounds.centerYOffset.toFixed(1)}px`);
+    }
+    const w = Math.max(40, Math.round(bounds.width));
+    const h = Math.max(40, Math.round(bounds.height));
+    setFrameSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
   }, []);
 
   // Sync page chrome / mobile theme-color only when explicitly opted in (standalone page)
@@ -244,6 +281,7 @@ export function PlushiePit({
     <div
       ref={rootRef}
       data-theme={darkMode ? 'dark' : 'light'}
+      data-intro={effectiveIntroPhase}
       className={clsx('plushie-pit-root', className)}
       style={{ backgroundColor: darkMode ? '#090a10' : backgroundColor, ...style }}
     >
@@ -271,6 +309,7 @@ export function PlushiePit({
               onSpawnAt={spawnAt}
               onTapRipple={handleTapRipple}
               onBoundsProject={handleBoundsProject}
+              onHeroReady={handleHeroReady}
             />
           </Suspense>
         </Canvas>
@@ -294,6 +333,46 @@ export function PlushiePit({
         aria-hidden={!showStarterCue}
       >
         <div className="plushie-empty-frame">
+          <svg
+            className="plushie-empty-frame-svg"
+            viewBox={`0 0 ${frameSize.w} ${frameSize.h}`}
+            width="100%"
+            height="100%"
+            aria-hidden="true"
+          >
+            <defs>
+              <mask id={frameMaskId}>
+                <rect
+                  x={1}
+                  y={1}
+                  width={Math.max(2, frameSize.w - 2)}
+                  height={Math.max(2, frameSize.h - 2)}
+                  rx={32}
+                  ry={32}
+                  fill="none"
+                  stroke="white"
+                  strokeWidth={4}
+                  pathLength={1}
+                  className="plushie-frame-draw-mask"
+                />
+              </mask>
+            </defs>
+            <rect
+              x={1}
+              y={1}
+              width={Math.max(2, frameSize.w - 2)}
+              height={Math.max(2, frameSize.h - 2)}
+              rx={32}
+              ry={32}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              strokeDasharray="5 5"
+              strokeLinecap="round"
+              mask={`url(#${frameMaskId})`}
+              className="plushie-frame-stroke"
+            />
+          </svg>
           <p className="plushie-empty-text">
             <span className="plushie-cue-hover">Hover to spawn more bots</span>
             <span className="plushie-cue-touch">Tap or drag to spawn more bots</span>

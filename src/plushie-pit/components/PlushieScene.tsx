@@ -33,6 +33,7 @@ interface PlushieSceneProps {
   onSpawnAt: (x: number, y: number, z?: number) => void;
   onTapRipple?: (clientX: number, clientY: number) => void;
   onBoundsProject?: (bounds: ProjectedCavityBounds) => void;
+  onHeroReady?: () => void;
 }
 
 // Reusable scratch vectors (zero allocations in useFrame)
@@ -45,8 +46,11 @@ const _tmpTorque = new THREE.Vector3();
 const _tmpCursorDelta = new THREE.Vector3();
 const _tmpGrabTarget = new THREE.Vector3();
 const _tmpForward = new THREE.Vector3();
+const _tmpUp = new THREE.Vector3();
 const _tmpCross = new THREE.Vector3();
+const _tmpLookDir = new THREE.Vector3();
 const _worldForward = new THREE.Vector3(0, 0, 1);
+const _worldUp = new THREE.Vector3(0, 1, 0);
 const _tmpBounceDir = new THREE.Vector3();
 const _tmpBounceColor = new THREE.Color();
 const _lightBgColor = new THREE.Color('#f6f5f2');
@@ -162,8 +166,11 @@ export function PlushieScene({
   onSpawnAt,
   onTapRipple,
   onBoundsProject,
+  onHeroReady,
 }: PlushieSceneProps) {
   const handlesRef = useRef<Map<number, PlushieRuntimeHandle>>(new Map());
+  const heroReadyFiredRef = useRef(false);
+  const onHeroReadyRef = useRef(onHeroReady);
   const configRef = useRef(config);
   const darkModeTargetRef = useRef(darkMode ? 1 : 0);
   const darkModeSmoothRef = useRef(darkMode ? 1 : 0);
@@ -174,6 +181,10 @@ export function PlushieScene({
   const auraInitialUniforms = useMemo(() => ({ uDarkMode: { value: 0 } }), []);
   const isFullRef = useRef(plushies.length >= maxCount);
   const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    onHeroReadyRef.current = onHeroReady;
+  }, [onHeroReady]);
 
   useEffect(() => {
     configRef.current = config;
@@ -235,6 +246,10 @@ export function PlushieScene({
 
   const registerHandle = useCallback((id: number, handle: PlushieRuntimeHandle) => {
     handlesRef.current.set(id, handle);
+    if (!heroReadyFiredRef.current) {
+      heroReadyFiredRef.current = true;
+      onHeroReadyRef.current?.();
+    }
   }, []);
 
   const unregisterHandle = useCallback((id: number) => {
@@ -617,152 +632,190 @@ export function PlushieScene({
       const lvInit = h.body.linvel();
       _tmpVel.set(lvInit.x, lvInit.y, lvInit.z);
 
-      // 3a. Feather-light centering whisper (free in X/Y so bots roam the whole cavity; soft Z focal centering)
-      _tmpForce.set(
-        -h.worldPos.x * cfg.cozyPull * 0.2,
-        -h.worldPos.y * cfg.cozyPull * 0.18,
-        -h.worldPos.z * Math.max(0.32, cfg.cozyPull) * 0.82,
-      );
+      const isSoloHero = count === 1;
 
-      // 3a-2. Thin high-speed-only wall shock absorber (absorbs aggressive wall slams without shrinking the room)
-      {
-        const marginX = wallHalfW - h.visualRadius * 0.8;
-        const marginY = wallHalfH - h.visualRadius * 0.8;
-        const marginZ = wallHalfD - h.visualRadius * 0.72;
+      if (isSoloHero) {
+        // Solo starter bot: stays calmly centered, levitating gradually up & down while looking around
+        const levY = reduceMotion ? 0.14 : 0.14 + Math.sin(nowSec * 1.55) * 0.15;
+        const holdK = 8.0;
+        const holdD = 4.0;
+        _tmpForce.set(
+          (0 - h.worldPos.x) * holdK - _tmpVel.x * holdD,
+          (levY - h.worldPos.y) * holdK - _tmpVel.y * holdD,
+          (0.14 - h.worldPos.z) * holdK - _tmpVel.z * holdD,
+        );
 
-        const overX = Math.abs(h.worldPos.x) - (marginX - wallShockZone);
-        if (overX > 0) {
-          const signX = h.worldPos.x >= 0 ? 1 : -1;
-          const excessV = _tmpVel.x * signX - 1.35;
-          if (excessV > 0) {
-            const depth = Math.min(1, overX / wallShockZone);
-            _tmpForce.x -= signX * excessV * depth * 3.0;
-          }
+        // Curious, organic look-around head turn (pauses softly at each glance; yields to cursor when hovering)
+        const av = h.body.angvel();
+        let lookYaw = 0;
+        let lookPitch = 0;
+        if (!reduceMotion && cursor.activity < 0.12) {
+          const glanceWave =
+            Math.sin(nowSec * 0.85) * 0.72 + Math.sin(nowSec * 1.7 + 0.6) * 0.28;
+          lookYaw = Math.tanh(glanceWave * 1.5) * 0.34;
+          lookPitch = Math.sin(nowSec * 0.58 + 1.2) * 0.12;
         }
-
-        const overY = Math.abs(h.worldPos.y) - (marginY - wallShockZone);
-        if (overY > 0) {
-          const signY = h.worldPos.y >= 0 ? 1 : -1;
-          const excessV = _tmpVel.y * signY - 1.35;
-          if (excessV > 0) {
-            const depth = Math.min(1, overY / wallShockZone);
-            _tmpForce.y -= signY * excessV * depth * 3.0;
-          }
-        }
-
-        const overZ = Math.abs(h.worldPos.z) - (marginZ - wallShockZone * 0.75);
-        if (overZ > 0) {
-          const signZ = h.worldPos.z >= 0 ? 1 : -1;
-          const excessV = _tmpVel.z * signZ - 0.9;
-          if (excessV > 0) {
-            const depth = Math.min(1, overZ / (wallShockZone * 0.75));
-            _tmpForce.z -= signZ * excessV * depth * 2.6;
-          }
-        }
-      }
-
-      // 3b. Calm, lively zero-G dual-eddy floating currents + free rolling torque (softened under reduced motion)
-      const effectiveTurbulence = reduceMotion ? cfg.turbulence * 0.14 : cfg.turbulence;
-      if (effectiveTurbulence > 0.001) {
-        const phase = h.id * 1.6180339;
-        const px = h.worldPos.x * 0.54;
-        const py = h.worldPos.y * 0.48;
-        const pz = h.worldPos.z * 0.82;
-
-        // 1) Upper + lower counter-rotating eddies -> graceful figure-8 circulation across the full frame
-        const tdx = h.worldPos.x - topEddyX;
-        const tdy = h.worldPos.y - topEddyY;
-        const tDist = Math.hypot(tdx, tdy) + 0.58;
-        const tWeight = 1 / (1 + tDist * tDist * 0.15);
-
-        const bdx = h.worldPos.x - botEddyX;
-        const bdy = h.worldPos.y - botEddyY;
-        const bDist = Math.hypot(bdx, bdy) + 0.58;
-        const bWeight = 1 / (1 + bDist * bDist * 0.15);
-
-        const eddyX =
-          ((-tdy / tDist) * tWeight + (bdy / bDist) * bWeight) * swirlEnvelope;
-        const eddyY =
-          ((tdx / tDist) * tWeight + (-bdx / bDist) * bWeight) * swirlEnvelope;
-
-        // 2) Individual buoyant drift waves so bots float independently and cross paths smoothly
-        const waveX =
-          Math.sin(nowSec * 0.62 + py * 1.2 + phase * 0.7) * 0.65 +
-          Math.cos(nowSec * 0.96 - pz + phase * 1.1) * 0.36;
-        const waveY =
-          Math.cos(nowSec * 0.58 + px * 1.2 + phase * 0.85) * 0.65 +
-          Math.sin(nowSec * 0.91 + pz - phase * 0.95) * 0.36;
-        const waveZ =
-          Math.sin(nowSec * 0.68 + px - py + phase * 0.9) * 0.4;
-
-        // 3) Subtle core breath when >6 bots are present so bots pass freely through center without clumping
-        let radialX = 0;
-        let radialY = 0;
-        if (count > 6 && cfg.cozyPull < 1.2) {
-          const coreDist = Math.hypot(h.worldPos.x, h.worldPos.y);
-          if (coreDist > 0.05 && coreDist < 1.35) {
-            const spread = (1 - coreDist / 1.35) * (1 - cfg.cozyPull / 1.2) * 0.12;
-            radialX = (h.worldPos.x / coreDist) * spread;
-            radialY = (h.worldPos.y / coreDist) * spread;
-          }
-        }
-
-        const curX = eddyX * 0.9 + waveX * 0.68 + radialX;
-        const curY = eddyY * 0.9 + waveY * 0.68 + radialY;
-        const curZ = waveZ * 0.44;
-
-        // 4) Calm zero-G cruise envelope (target ~0.55–1.35 u/s: clearly floating & swirling, never frantic)
-        const curSpeed = _tmpVel.length();
-        const speedGain =
-          curSpeed < 0.65
-            ? 1.0 + (0.65 - curSpeed) * 0.95
-            : curSpeed > 1.45
-              ? Math.max(0.14, 1.0 - (curSpeed - 1.45) * 0.65)
-              : 1.0;
-
-        _tmpForce.x += curX * effectiveTurbulence * 0.78 * speedGain;
-        _tmpForce.y += curY * effectiveTurbulence * 0.78 * speedGain;
-        _tmpForce.z += curZ * effectiveTurbulence * 0.44 * speedGain;
-
-        // Natural floating rotation: playful free Z-roll + gentle 3D pitch/yaw sway
-        const tiltTx = Math.sin(nowSec * 0.65 + phase * 1.3) * 0.048 * effectiveTurbulence;
-        const tiltTy = Math.cos(nowSec * 0.58 + phase * 0.85) * 0.054 * effectiveTurbulence;
-        const tiltTz =
-          (swirlEnvelope * 0.032 + Math.sin(nowSec * 0.52 - phase * 1.1) * 0.068) *
-          effectiveTurbulence;
+        _tmpLookDir.set(Math.sin(lookYaw), lookPitch, Math.cos(lookYaw)).normalize();
+        _tmpForward.set(0, 0, 1).applyQuaternion(h.worldQuat);
+        _tmpCross.crossVectors(_tmpForward, _tmpLookDir);
+        _tmpUp.set(0, 1, 0).applyQuaternion(h.worldQuat);
+        const upAlignZ = _tmpUp.x * _worldUp.y - _tmpUp.y * _worldUp.x;
         h.body.applyTorqueImpulse(
           {
-            x: tiltTx * mass * dt,
-            y: tiltTy * mass * dt,
-            z: tiltTz * mass * dt,
+            x: (_tmpCross.x * 4.4 - av.x * 0.85) * mass * dt,
+            y: (_tmpCross.y * 4.4 - av.y * 0.85) * mass * dt,
+            z: (_tmpCross.z * 3.0 + upAlignZ * 2.2 - av.z * 0.85) * mass * dt,
           },
           true,
         );
-      }
+      } else {
+        // 3a. Feather-light centering whisper (free in X/Y so bots roam the whole cavity; soft Z focal centering)
+        _tmpForce.set(
+          -h.worldPos.x * cfg.cozyPull * 0.2,
+          -h.worldPos.y * cfg.cozyPull * 0.18,
+          -h.worldPos.z * Math.max(0.32, cfg.cozyPull) * 0.82,
+        );
 
-      // 3b-2. Cone-bounded face-to-camera guidance:
-      // - Completely FREE Z-axis roll so bots tilt, spin, and float at organic angles (never locked upright!)
-      // - Free 3D pitch/yaw wobble inside a generous ~50° front cone (_tmpForward.z >= 0.62)
-      // - Smooth gentle return torque ONLY if a bot turns past ~50° away, keeping eyes visible without feeling stiff
-      {
-        _tmpForward.set(0, 0, 1).applyQuaternion(h.worldQuat);
-        const fz = _tmpForward.z;
-        if (fz < 0.62) {
-          const av = h.body.angvel();
-          _tmpCross.crossVectors(_tmpForward, _worldForward);
-          if (fz < 0 && _tmpCross.lengthSq() < 0.06) {
-            _tmpCross.y += h.id % 2 === 0 ? 0.85 : -0.85;
+        // 3a-2. Thin high-speed-only wall shock absorber (absorbs aggressive wall slams without shrinking the room)
+        {
+          const marginX = wallHalfW - h.visualRadius * 0.8;
+          const marginY = wallHalfH - h.visualRadius * 0.8;
+          const marginZ = wallHalfD - h.visualRadius * 0.72;
+
+          const overX = Math.abs(h.worldPos.x) - (marginX - wallShockZone);
+          if (overX > 0) {
+            const signX = h.worldPos.x >= 0 ? 1 : -1;
+            const excessV = _tmpVel.x * signX - 1.35;
+            if (excessV > 0) {
+              const depth = Math.min(1, overX / wallShockZone);
+              _tmpForce.x -= signX * excessV * depth * 3.0;
+            }
           }
-          const excess = (0.62 - fz) / 1.62;
-          const frontStrength = (0.95 + excess * 3.1) * Math.min(1, excess * 2.2);
+
+          const overY = Math.abs(h.worldPos.y) - (marginY - wallShockZone);
+          if (overY > 0) {
+            const signY = h.worldPos.y >= 0 ? 1 : -1;
+            const excessV = _tmpVel.y * signY - 1.35;
+            if (excessV > 0) {
+              const depth = Math.min(1, overY / wallShockZone);
+              _tmpForce.y -= signY * excessV * depth * 3.0;
+            }
+          }
+
+          const overZ = Math.abs(h.worldPos.z) - (marginZ - wallShockZone * 0.75);
+          if (overZ > 0) {
+            const signZ = h.worldPos.z >= 0 ? 1 : -1;
+            const excessV = _tmpVel.z * signZ - 0.9;
+            if (excessV > 0) {
+              const depth = Math.min(1, overZ / (wallShockZone * 0.75));
+              _tmpForce.z -= signZ * excessV * depth * 2.6;
+            }
+          }
+        }
+
+        // 3b. Calm, lively zero-G dual-eddy floating currents + free rolling torque (softened under reduced motion)
+        const effectiveTurbulence = reduceMotion ? cfg.turbulence * 0.14 : cfg.turbulence;
+        if (effectiveTurbulence > 0.001) {
+          const phase = h.id * 1.6180339;
+          const px = h.worldPos.x * 0.54;
+          const py = h.worldPos.y * 0.48;
+          const pz = h.worldPos.z * 0.82;
+
+          // 1) Upper + lower counter-rotating eddies -> graceful figure-8 circulation across the full frame
+          const tdx = h.worldPos.x - topEddyX;
+          const tdy = h.worldPos.y - topEddyY;
+          const tDist = Math.hypot(tdx, tdy) + 0.58;
+          const tWeight = 1 / (1 + tDist * tDist * 0.15);
+
+          const bdx = h.worldPos.x - botEddyX;
+          const bdy = h.worldPos.y - botEddyY;
+          const bDist = Math.hypot(bdx, bdy) + 0.58;
+          const bWeight = 1 / (1 + bDist * bDist * 0.15);
+
+          const eddyX =
+            ((-tdy / tDist) * tWeight + (bdy / bDist) * bWeight) * swirlEnvelope;
+          const eddyY =
+            ((tdx / tDist) * tWeight + (-bdx / bDist) * bWeight) * swirlEnvelope;
+
+          // 2) Individual buoyant drift waves so bots float independently and cross paths smoothly
+          const waveX =
+            Math.sin(nowSec * 0.62 + py * 1.2 + phase * 0.7) * 0.65 +
+            Math.cos(nowSec * 0.96 - pz + phase * 1.1) * 0.36;
+          const waveY =
+            Math.cos(nowSec * 0.58 + px * 1.2 + phase * 0.85) * 0.65 +
+            Math.sin(nowSec * 0.91 + pz - phase * 0.95) * 0.36;
+          const waveZ =
+            Math.sin(nowSec * 0.68 + px - py + phase * 0.9) * 0.4;
+
+          // 3) Subtle core breath when >6 bots are present so bots pass freely through center without clumping
+          let radialX = 0;
+          let radialY = 0;
+          if (count > 6 && cfg.cozyPull < 1.2) {
+            const coreDist = Math.hypot(h.worldPos.x, h.worldPos.y);
+            if (coreDist > 0.05 && coreDist < 1.35) {
+              const spread = (1 - coreDist / 1.35) * (1 - cfg.cozyPull / 1.2) * 0.12;
+              radialX = (h.worldPos.x / coreDist) * spread;
+              radialY = (h.worldPos.y / coreDist) * spread;
+            }
+          }
+
+          const curX = eddyX * 0.9 + waveX * 0.68 + radialX;
+          const curY = eddyY * 0.9 + waveY * 0.68 + radialY;
+          const curZ = waveZ * 0.44;
+
+          // 4) Calm zero-G cruise envelope (target ~0.55–1.35 u/s: clearly floating & swirling, never frantic)
+          const curSpeed = _tmpVel.length();
+          const speedGain =
+            curSpeed < 0.65
+              ? 1.0 + (0.65 - curSpeed) * 0.95
+              : curSpeed > 1.45
+                ? Math.max(0.14, 1.0 - (curSpeed - 1.45) * 0.65)
+                : 1.0;
+
+          _tmpForce.x += curX * effectiveTurbulence * 0.78 * speedGain;
+          _tmpForce.y += curY * effectiveTurbulence * 0.78 * speedGain;
+          _tmpForce.z += curZ * effectiveTurbulence * 0.44 * speedGain;
+
+          // Natural floating rotation: playful free Z-roll + gentle 3D pitch/yaw sway
+          const tiltTx = Math.sin(nowSec * 0.65 + phase * 1.3) * 0.048 * effectiveTurbulence;
+          const tiltTy = Math.cos(nowSec * 0.58 + phase * 0.85) * 0.054 * effectiveTurbulence;
+          const tiltTz =
+            (swirlEnvelope * 0.032 + Math.sin(nowSec * 0.52 - phase * 1.1) * 0.068) *
+            effectiveTurbulence;
           h.body.applyTorqueImpulse(
             {
-              x: (_tmpCross.x * frontStrength - av.x * 0.18) * mass * dt,
-              y: (_tmpCross.y * frontStrength - av.y * 0.18) * mass * dt,
-              z: 0,
+              x: tiltTx * mass * dt,
+              y: tiltTy * mass * dt,
+              z: tiltTz * mass * dt,
             },
             true,
           );
+        }
+
+        // 3b-2. Cone-bounded face-to-camera guidance:
+        // - Completely FREE Z-axis roll so bots tilt, spin, and float at organic angles (never locked upright!)
+        // - Free 3D pitch/yaw wobble inside a generous ~50° front cone (_tmpForward.z >= 0.62)
+        // - Smooth gentle return torque ONLY if a bot turns past ~50° away, keeping eyes visible without feeling stiff
+        {
+          _tmpForward.set(0, 0, 1).applyQuaternion(h.worldQuat);
+          const fz = _tmpForward.z;
+          if (fz < 0.62) {
+            const av = h.body.angvel();
+            _tmpCross.crossVectors(_tmpForward, _worldForward);
+            if (fz < 0 && _tmpCross.lengthSq() < 0.06) {
+              _tmpCross.y += h.id % 2 === 0 ? 0.85 : -0.85;
+            }
+            const excess = (0.62 - fz) / 1.62;
+            const frontStrength = (0.95 + excess * 3.1) * Math.min(1, excess * 2.2);
+            h.body.applyTorqueImpulse(
+              {
+                x: (_tmpCross.x * frontStrength - av.x * 0.18) * mass * dt,
+                y: (_tmpCross.y * frontStrength - av.y * 0.18) * mass * dt,
+                z: 0,
+              },
+              true,
+            );
+          }
         }
       }
 
@@ -1117,7 +1170,10 @@ export function PlushieScene({
         let desiredExpr: GrokExpression = h.currentExpr;
         let holdDur = 0;
 
-        if (age < 0.52) {
+        if (isSoloHero && !isGrabbed && !isPoked) {
+          // Starter hero bot keeps its iconic blinking two-eye look while levitating & glancing around
+          desiredExpr = 'neutral';
+        } else if (age < 0.52) {
           // Big starry or wide-eyed pop-in reaction
           desiredExpr = h.id % 2 === 0 ? 'sparkle' : 'surprised';
           holdDur = 0.35;
@@ -1149,6 +1205,7 @@ export function PlushieScene({
         }
 
         const isUrgent =
+          isSoloHero ||
           isGrabbed ||
           isPoked ||
           desiredExpr === 'dizzy' ||
@@ -1247,7 +1304,7 @@ export function PlushieScene({
         }
         uniforms.uEyeAnim.value.set(exprSX, exprSY, spinRad, spinCenterX);
 
-        // Subtle cursor eye gaze (looks softly toward nearby cursor on expressive open-eye moods)
+        // Subtle cursor eye gaze (or curious look-around eye lead for the solo starter hero bot)
         const gazeEligible =
           !reduceMotion &&
           cursor.activity > 0.05 &&
@@ -1266,6 +1323,11 @@ export function PlushieScene({
             targetGazeX = THREE.MathUtils.clamp((_tmpLocal.x / distToCursor) * 0.034 * gazeWeight, -0.034, 0.034);
             targetGazeY = THREE.MathUtils.clamp((_tmpLocal.y / distToCursor) * 0.026 * gazeWeight, -0.026, 0.026);
           }
+        } else if (isSoloHero && !reduceMotion && activeExpr === 'neutral') {
+          const glanceWave =
+            Math.sin(nowSec * 0.85) * 0.72 + Math.sin(nowSec * 1.7 + 0.6) * 0.28;
+          targetGazeX = Math.tanh(glanceWave * 1.75) * 0.038;
+          targetGazeY = Math.sin(nowSec * 0.58 + 1.2) * 0.022;
         }
         const gazeLerp = 1 - Math.exp(-10 * dt);
         h.eyeGazeX = THREE.MathUtils.lerp(h.eyeGazeX, targetGazeX, gazeLerp);
