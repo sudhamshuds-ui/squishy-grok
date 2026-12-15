@@ -668,35 +668,90 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+
+  /* Tactile thumb-press feedback (replaces hover on touch devices) */
+  .plushie-dock-btn {
+    position: relative;
+  }
+
+  /* Invisible 44px Apple HIG hit-area expander without bloating the visual pill */
+  .plushie-dock-btn::after {
+    content: '';
+    position: absolute;
+    inset: -4px -2px;
+  }
+
+  .plushie-dock-btn:active:not(:disabled) {
+    transform: scale(0.95);
+    background: rgba(28, 25, 23, 0.08);
+  }
+
+  .plushie-dock-btn.is-active:active:not(:disabled) {
+    transform: scale(0.95);
+    background: #292524;
+  }
+
+  .plushie-pit-root[data-theme='dark'] .plushie-dock-btn:active:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .plushie-pit-root[data-theme='dark'] .plushie-dock-btn.is-active:active:not(:disabled) {
+    background: #ffffff;
+  }
 }
 
 @media (max-width: 560px) {
+  /* Anchor starter prompt cleanly ~20px above the mobile dock (no dotted box on phone) */
+  .plushie-empty-frame {
+    width: 100%;
+    height: 100%;
+    padding-bottom: 84px;
+    transform: none;
+  }
+
   .plushie-dock-anchor {
     bottom: 14px;
   }
 
   .plushie-dock {
-    gap: 3px;
+    gap: 4px;
     padding-block: 5px;
-    padding-inline: 10px 6px;
+    padding-inline: 12px 7px;
   }
 
   .plushie-dock-btn {
-    padding: 8px 9px;
-    font-size: 12px;
+    min-height: 38px;
+    padding: 9px 11px;
+    font-size: 13px;
+  }
+
+  .plushie-dock-btn-icon {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 10px;
+    justify-content: center;
+  }
+
+  .plushie-dock-btn-icon svg {
+    width: 15px;
+    height: 15px;
   }
 }
 
 @media (display-mode: standalone) and (max-width: 560px) {
+  .plushie-empty-frame {
+    padding-bottom: max(92px, calc(env(safe-area-inset-bottom, 0px) + 60px));
+  }
+
   .plushie-dock-anchor {
     bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) - 12px));
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 374px) {
   .plushie-dock {
     gap: 2px;
-    padding-block: 5px;
+    padding-block: 4px;
     padding-inline: 8px 5px;
   }
 
@@ -706,16 +761,23 @@
   }
 
   .plushie-dock-btn {
+    min-height: 36px;
     padding: 8px 8px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   .plushie-dock-btn-icon {
-    padding: 8px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 9px;
   }
 }
 
 @media (max-height: 520px) {
+  .plushie-empty-frame {
+    padding-bottom: 66px;
+  }
+
   .plushie-dock-anchor {
     bottom: 10px;
   }
@@ -725,6 +787,13 @@
   }
 
   .plushie-dock-btn {
+    min-height: 34px;
     padding-block: 7px;
+  }
+
+  .plushie-dock-btn-icon {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 8px;
   }
 }
