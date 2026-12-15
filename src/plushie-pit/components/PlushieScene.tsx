@@ -674,6 +674,9 @@ export function PlushieScene({
     const tiltMag = Math.hypot(tiltX, tiltY);
     const hasTilt = tiltMag > 0.015;
 
+    // Cap vertex-shader squish neighbors to 3 on mobile phones (halves GPU vertex squish cost during dense gyro piles)
+    const maxSquishNeighbors = edgeToEdgeMobile ? 3 : MAX_SQUISH_NEIGHBORS;
+
     // 3. Per-plushie calm zero-G floating, gyro tilt drift, free rolling, soft shock absorption, and reactive expressions
     for (let i = 0; i < count; i++) {
       const h = handles[i];
@@ -683,6 +686,7 @@ export function PlushieScene({
       const lvInit = h.body.linvel();
       _tmpVel.set(lvInit.x, lvInit.y, lvInit.z);
       const avInit = h.body.angvel();
+      _tmpTorque.set(0, 0, 0);
 
       const isSoloHero = count === 1;
 
@@ -711,14 +715,9 @@ export function PlushieScene({
         _tmpCross.crossVectors(_tmpForward, _tmpLookDir);
         _tmpUp.set(0, 1, 0).applyQuaternion(h.worldQuat);
         const upAlignZ = _tmpUp.x * _worldUp.y - _tmpUp.y * _worldUp.x;
-        h.body.applyTorqueImpulse(
-          {
-            x: (_tmpCross.x * 4.4 - avInit.x * 0.85) * mass * dt,
-            y: (_tmpCross.y * 4.4 - avInit.y * 0.85) * mass * dt,
-            z: (_tmpCross.z * 3.0 + upAlignZ * 2.2 - avInit.z * 0.85) * mass * dt,
-          },
-          true,
-        );
+        _tmpTorque.x += _tmpCross.x * 4.4 - avInit.x * 0.85;
+        _tmpTorque.y += _tmpCross.y * 4.4 - avInit.y * 0.85;
+        _tmpTorque.z += _tmpCross.z * 3.0 + upAlignZ * 2.2 - avInit.z * 0.85;
       } else {
         // 3a. Feather-light centering whisper (free in X/Y so bots roam the whole cavity; soft Z focal centering)
         _tmpForce.set(
@@ -764,8 +763,9 @@ export function PlushieScene({
           }
         }
 
-        // 3b. Calm, lively zero-G dual-eddy floating currents + free rolling torque (softened under reduced motion)
-        const effectiveTurbulence = reduceMotion ? cfg.turbulence * 0.14 : cfg.turbulence;
+        // 3b. Calm, lively zero-G dual-eddy floating currents + free rolling torque (eased slightly while tilting)
+        const baseTurb = reduceMotion ? cfg.turbulence * 0.14 : cfg.turbulence;
+        const effectiveTurbulence = hasTilt ? baseTurb * 0.55 : baseTurb;
         if (effectiveTurbulence > 0.001) {
           const phase = h.id * 1.6180339;
           const px = h.worldPos.x * 0.54;
@@ -828,19 +828,11 @@ export function PlushieScene({
           _tmpForce.z += curZ * effectiveTurbulence * 0.44 * speedGain;
 
           // Natural floating rotation: playful free Z-roll + gentle 3D pitch/yaw sway
-          const tiltTx = Math.sin(nowSec * 0.65 + phase * 1.3) * 0.048 * effectiveTurbulence;
-          const tiltTy = Math.cos(nowSec * 0.58 + phase * 0.85) * 0.054 * effectiveTurbulence;
-          const tiltTz =
+          _tmpTorque.x += Math.sin(nowSec * 0.65 + phase * 1.3) * 0.048 * effectiveTurbulence;
+          _tmpTorque.y += Math.cos(nowSec * 0.58 + phase * 0.85) * 0.054 * effectiveTurbulence;
+          _tmpTorque.z +=
             (swirlEnvelope * 0.032 + Math.sin(nowSec * 0.52 - phase * 1.1) * 0.068) *
             effectiveTurbulence;
-          h.body.applyTorqueImpulse(
-            {
-              x: tiltTx * mass * dt,
-              y: tiltTy * mass * dt,
-              z: tiltTz * mass * dt,
-            },
-            true,
-          );
         }
 
         // 3b-2. Cone-bounded face-to-camera guidance:
@@ -857,30 +849,19 @@ export function PlushieScene({
             }
             const excess = (0.62 - fz) / 1.62;
             const frontStrength = (0.95 + excess * 3.1) * Math.min(1, excess * 2.2);
-            h.body.applyTorqueImpulse(
-              {
-                x: (_tmpCross.x * frontStrength - avInit.x * 0.18) * mass * dt,
-                y: (_tmpCross.y * frontStrength - avInit.y * 0.18) * mass * dt,
-                z: 0,
-              },
-              true,
-            );
+            _tmpTorque.x += _tmpCross.x * frontStrength - avInit.x * 0.18;
+            _tmpTorque.y += _tmpCross.y * frontStrength - avInit.y * 0.18;
           }
         }
 
         // 3b-3. Gentle zero-G phone gyro tilt drift (calm snowglobe glide toward tilted edge)
         if (hasTilt) {
-          const tiltGain = 2.1;
+          const tiltGain = 1.85;
           _tmpForce.x += tiltX * tiltGain;
           _tmpForce.y += tiltY * tiltGain;
-          h.body.applyTorqueImpulse(
-            {
-              x: -tiltY * 0.022 * mass * dt,
-              y: tiltX * 0.022 * mass * dt,
-              z: -tiltX * 0.018 * mass * dt,
-            },
-            true,
-          );
+          _tmpTorque.x += -tiltY * 0.02;
+          _tmpTorque.y += tiltX * 0.02;
+          _tmpTorque.z += -tiltX * 0.016;
         }
       }
 
@@ -939,33 +920,35 @@ export function PlushieScene({
           _tmpForce.y += cursor.velocity.y * stirGain;
 
           // Subtle rolling torque when stirred
-          _tmpTorque.set(
-            -cursor.velocity.y * 0.032 * falloff,
-            cursor.velocity.x * 0.032 * falloff,
+          _tmpTorque.x += -cursor.velocity.y * 0.032 * falloff;
+          _tmpTorque.y += cursor.velocity.x * 0.032 * falloff;
+          _tmpTorque.z +=
             (_tmpCursorDelta.x * cursor.velocity.y - _tmpCursorDelta.y * cursor.velocity.x) *
-              0.016 *
-              falloff,
-          );
-          h.body.applyTorqueImpulse(
-            {
-              x: _tmpTorque.x * mass * dt,
-              y: _tmpTorque.y * mass * dt,
-              z: _tmpTorque.z * mass * dt,
-            },
-            true,
-          );
+            0.016 *
+            falloff;
         }
       }
 
-      // Apply mass-normalized continuous force scaled by dt
+      // Single consolidated WASM impulse + torque call per body per frame
+      const massDt = mass * dt;
       h.body.applyImpulse(
         {
-          x: _tmpForce.x * mass * dt,
-          y: _tmpForce.y * mass * dt,
-          z: _tmpForce.z * mass * dt,
+          x: _tmpForce.x * massDt,
+          y: _tmpForce.y * massDt,
+          z: _tmpForce.z * massDt,
         },
         true,
       );
+      if (_tmpTorque.x !== 0 || _tmpTorque.y !== 0 || _tmpTorque.z !== 0) {
+        h.body.applyTorqueImpulse(
+          {
+            x: _tmpTorque.x * massDt,
+            y: _tmpTorque.y * massDt,
+            z: _tmpTorque.z * massDt,
+          },
+          true,
+        );
+      }
 
       // Soft containment safeguard so no plushie ever tunnels outside the invisible cavity
       const limX = container.width * 0.5 - h.visualRadius * 0.72;
@@ -1127,13 +1110,13 @@ export function PlushieScene({
         // Cutoff strictly beyond (1.0 + bevel) so excess is guaranteed 0.0 before entering/leaving array (zero snapping!)
         const squishThreshold = sumR * 1.28;
         if (distSq < squishThreshold * squishThreshold && distSq > 1e-6) {
-          if (foundCount < MAX_SQUISH_NEIGHBORS) {
+          if (foundCount < maxSquishNeighbors) {
             _neighborScratch[foundCount].distSq = distSq;
             _neighborScratch[foundCount].index = j;
             foundCount++;
           } else {
             let maxSlot = 0;
-            for (let k = 1; k < MAX_SQUISH_NEIGHBORS; k++) {
+            for (let k = 1; k < maxSquishNeighbors; k++) {
               if (_neighborScratch[k].distSq > _neighborScratch[maxSlot].distSq) {
                 maxSlot = k;
               }

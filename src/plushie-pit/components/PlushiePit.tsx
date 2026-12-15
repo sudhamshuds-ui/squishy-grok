@@ -105,8 +105,8 @@ export function PlushiePit({
   const safeContainer = useMemo<ContainerDimensions>(() => {
     if (!isMobilePhone) return baseContainer;
     if (viewport.w < viewport.h) {
-      // Portrait phone: keep 5.4 world width (~5 bots across) and match usable screen height
-      const usableH = Math.max(260, viewport.h - 108);
+      // Portrait phone: keep 5.4 world width (~5 bots across) and match usable screen height above dock
+      const usableH = Math.max(260, viewport.h - 122);
       const mobileH = THREE.MathUtils.clamp(
         baseContainer.width * (usableH / Math.max(240, viewport.w)),
         6.0,
@@ -459,7 +459,7 @@ export function PlushiePit({
   const canvasDpr = useMemo<[number, number]>(
     () =>
       typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-        ? [1, 1.3]
+        ? [1, 1.08]
         : [1, 1.5],
     [],
   );

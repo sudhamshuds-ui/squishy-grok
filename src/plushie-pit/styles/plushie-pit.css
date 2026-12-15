@@ -655,9 +655,24 @@
   transform-origin: right center;
 }
 
+@media (pointer: coarse) {
+  /* Avoid per-frame GPU readback stalls from backdrop-filter composited over 60fps WebGL on mobile */
+  .plushie-dock {
+    background: rgba(255, 255, 255, 0.93);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .plushie-pit-root[data-theme='dark'] .plushie-dock {
+    background: rgba(22, 24, 34, 0.92);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 @media (max-width: 560px) {
   .plushie-dock-anchor {
-    bottom: max(22px, calc(env(safe-area-inset-bottom, 0px) - 4px));
+    bottom: 18px;
   }
 
   .plushie-dock {
@@ -669,6 +684,12 @@
   .plushie-dock-btn {
     padding: 8px 9px;
     font-size: 12px;
+  }
+}
+
+@media (display-mode: standalone) and (max-width: 560px) {
+  .plushie-dock-anchor {
+    bottom: 22px;
   }
 }
 
@@ -696,7 +717,7 @@
 
 @media (max-height: 520px) {
   .plushie-dock-anchor {
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    bottom: 10px;
   }
 
   .plushie-dock {
