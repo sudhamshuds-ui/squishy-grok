@@ -27,6 +27,8 @@ export interface SquishUniforms {
   uDarkMode: { value: number };
   /** Rigid face anchor point in mesh-local space so eyes ride the body without cloth warping. */
   uFaceAnchor: { value: THREE.Vector3 };
+  /** Precomputed per-bot rigid squish translation + lift at uFaceAnchor (eliminates evalSquish from eye vertices). */
+  uFaceOffset: { value: THREE.Vector3 };
   /** Expressive eye spring-pop & idle animation: (scaleX, scaleY, spinRad, perEyeCenterX). */
   uEyeAnim: { value: THREE.Vector4 };
   /** Subtle local XY gaze shift toward the nearby cursor. */
@@ -170,7 +172,7 @@ void main() {
     : mix(uColorMid, uColorTop, smoothstep(0.46, 1.0, gradUp));
 
   // 2. Soft matte-toon lighting ramp (zero harsh specular highlights, zero black mud)
-  vec3 keyDir = normalize(vec3(0.30, 0.72, 0.68));
+  const vec3 keyDir = vec3(0.29012, 0.69628, 0.65760);
   float ndotl = dot(N, keyDir) * 0.5 + 0.5;
 
   float shadowMask = 1.0 - smoothstep(0.18, 0.58, ndotl);
@@ -185,8 +187,10 @@ void main() {
   //    ~20-25% luminous edge & terminator translucency in light mode (without whitewashing core colors),
   //    ramping smoothly into a soft lantern glow in dark mode!
   float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
-  float terminatorSss = exp(-pow((ndotl - 0.36) * 3.1, 2.0));
-  float edgeThin = pow(1.0 - ndotv, 1.95);
+  float dTerm = (ndotl - 0.36) * 3.1;
+  float terminatorSss = exp(-dTerm * dTerm);
+  float oneMinusV = 1.0 - ndotv;
+  float edgeThin = oneMinusV * oneMinusV;
   float backLight = smoothstep(0.12, 0.90, 1.0 - ndotl);
 
   float glowScale = clamp(uFresnelStrength, 0.08, 0.72);
@@ -199,7 +203,7 @@ void main() {
   shaded += uSubsurfaceColor * (sssAmt * mix(0.38, 0.66, uDarkMode));
 
   // Soft luminous Fresnel rim halo along curved edges
-  float fresnelRim = pow(1.0 - ndotv, 2.35);
+  float fresnelRim = edgeThin * sqrt(max(oneMinusV, 0.0001));
   float rimAmt = fresnelRim * mix(glowScale * 0.56 + 0.12, glowScale * 0.85 + 0.22, uDarkMode);
   shaded = mix(shaded, uRimColor, clamp(rimAmt, 0.0, mix(0.34, 0.56, uDarkMode)));
   // Extra soft emissive edge bloom in dark mode
@@ -226,13 +230,13 @@ void main() {
 const EYE_COMMON_INJECT = /* glsl */ `
 #include <common>
 uniform vec3 uFaceAnchor;
+uniform vec3 uFaceOffset;
 uniform vec4 uEyeAnim;
 uniform vec2 uEyeGaze;
-${SQUISH_EVAL_GLSL}
 `;
 
 /**
- * Translates the entire eye mesh rigidly by the body's squish offset at uFaceAnchor,
+ * Translates the entire eye mesh rigidly by the precomputed body squish offset (uFaceOffset),
  * while applying elastic spring-pop, living expression motion (heart pulse, sparkle twinkle,
  * dual-eye spiral spin, sleepy breathe), and subtle cursor gaze without warping Z depth!
  */
@@ -251,15 +255,115 @@ const EYE_RIGID_ANCHOR_INJECT = /* glsl */ `
   }
   relXY *= uEyeAnim.xy;
   transformed.xy = uFaceAnchor.xy + relXY + uEyeGaze;
-
-  vec3 anchorN = normalize(uFaceAnchor + vec3(0.0, 0.0, 0.0001));
-  vec3 unusedAnchorN;
-  vec4 anchorSq = evalSquish(uFaceAnchor, anchorN, unusedAnchorN);
-  vec3 rigidOffset = anchorSq.xyz - uFaceAnchor;
-  float lift = anchorSq.w * 0.036;
-  transformed += rigidOffset + anchorN * lift;
+  transformed += uFaceOffset;
 }
 `;
+
+/**
+ * Evaluates the exact same neighbor-seam + cursor squish math as GLSL evalSquish()
+ * once per bot at uFaceAnchor on CPU, removing 100% of neighbor loops from eye vertices.
+ */
+export function computeFaceSquishOffset(
+  u: SquishUniforms,
+  outOffset: THREE.Vector3,
+): void {
+  const ax = u.uFaceAnchor.value.x;
+  const ay = u.uFaceAnchor.value.y;
+  const az = u.uFaceAnchor.value.z;
+  const aLen = Math.hypot(ax, ay, az + 0.0001) || 1;
+  const anx = ax / aLen;
+  const any = ay / aLen;
+  const anz = (az + 0.0001) / aLen;
+
+  let px = ax;
+  let py = ay;
+  let pz = az;
+  let totalSquish = 0;
+
+  const neighborSquish = u.uNeighborSquish.value;
+  const neighborCount = u.uNeighborCount.value;
+  if (neighborSquish > 0.001 && neighborCount > 0) {
+    const bevel = Math.max(0.02, u.uSquishBevel.value);
+    const invSquishScale = 1 / Math.max(bevel * 1.4, 0.08);
+    const neighbors = u.uLocalNeighbors.value;
+    for (let i = 0; i < neighborCount; i++) {
+      const nb = neighbors[i];
+      const ndx = nb.x;
+      const ndy = nb.y;
+      const ndz = nb.z;
+      const planeDist = nb.w;
+      const proj = px * ndx + py * ndy + pz * ndz;
+      const excess = proj - (planeDist - bevel);
+      if (excess > 0) {
+        // smoothstep(1.24, 1.02, planeDist)
+        const s = Math.max(0, Math.min(1, (planeDist - 1.24) / (1.02 - 1.24)));
+        const entryFade = s * s * (3 - 2 * s);
+        const flatAmount = (excess * excess) / (excess + bevel);
+        const squish = flatAmount * neighborSquish * entryFade;
+        px -= ndx * squish;
+        py -= ndy * squish;
+        pz -= ndz * squish;
+
+        const pDotN = px * ndx + py * ndy + pz * ndz;
+        const perpx = px - ndx * pDotN;
+        const perpy = py - ndy * pDotN;
+        const perpz = pz - ndz * pDotN;
+        const perpLen = Math.hypot(perpx, perpy, perpz);
+        if (perpLen > 0.0001) {
+          const bulge = (squish * 0.24) / perpLen;
+          px += perpx * bulge;
+          py += perpy * bulge;
+          pz += perpz * bulge;
+        }
+        totalSquish += Math.min(1, Math.max(0, squish * invSquishScale));
+      }
+    }
+  }
+
+  const cursorActive = u.uCursorActive.value;
+  const cursorIndent = u.uCursorIndent.value;
+  if (cursorActive > 0.001 && cursorIndent > 0.001) {
+    const cur = u.uLocalCursorPos.value;
+    const tx = px - cur.x;
+    const ty = py - cur.y;
+    const tz = pz - cur.z;
+    const dist = Math.hypot(tx, ty, tz);
+    const radius = u.uCursorRadius.value;
+    if (dist < radius) {
+      const t = 1 - dist / radius;
+      const falloff = t * t * (3 - 2 * t);
+      const awayX = dist > 0.0001 ? tx / dist : -anx;
+      const awayY = dist > 0.0001 ? ty / dist : -any;
+      const awayZ = dist > 0.0001 ? tz / dist : -anz;
+      const dotFace = anx * -awayX + any * -awayY + anz * -awayZ;
+      const fs = Math.max(0, Math.min(1, (dotFace + 0.25) / 0.75));
+      const facing = fs * fs * (3 - 2 * fs);
+      const depth = falloff * cursorIndent * cursorActive * facing;
+
+      let ix = -anx * 0.58 + awayX * 0.42;
+      let iy = -any * 0.58 + awayY * 0.42;
+      let iz = -anz * 0.58 + awayZ * 0.42;
+      const iLen = Math.hypot(ix, iy, iz) || 1;
+      ix /= iLen;
+      iy /= iLen;
+      iz /= iLen;
+
+      px += ix * depth;
+      py += iy * depth;
+      pz += iz * depth;
+
+      const rim = Math.sin(t * Math.PI) * (1 - t) * cursorIndent * 0.12 * cursorActive;
+      px += anx * rim;
+      py += any * rim;
+      pz += anz * rim;
+
+      totalSquish += Math.min(1, Math.max(0, depth / Math.max(radius * 0.28, 0.08)));
+    }
+  }
+
+  const lift = Math.min(1, totalSquish) * 0.036;
+  outOffset.set(px - ax + anx * lift, py - ay + any * lift, pz - az + anz * lift);
+}
 
 /**
  * Creates a fresh per-instance SquishUniforms bag shared across a bot's body & eye meshes.
@@ -284,6 +388,7 @@ export function createSquishUniforms(preset: PlushieMaterialPreset): SquishUnifo
     uBounceStrength: { value: 0 },
     uDarkMode: { value: 0 },
     uFaceAnchor: { value: new THREE.Vector3(0, 0.05, 0.94) },
+    uFaceOffset: { value: new THREE.Vector3(0, 0, 0) },
     uEyeAnim: { value: new THREE.Vector4(1, 1, 0, 0) },
     uEyeGaze: { value: new THREE.Vector2(0, 0) },
     uSubsurfaceColor: { value: new THREE.Color(preset.subsurfaceColor) },
@@ -366,20 +471,13 @@ export function createRigidEyeMaterial(
     isTranslucent: false,
   };
 
-  material.customProgramCacheKey = () => 'grok-rigid-eye-v2';
+  material.customProgramCacheKey = () => 'grok-rigid-eye-v3';
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFaceAnchor = squishUniforms.uFaceAnchor;
+    shader.uniforms.uFaceOffset = squishUniforms.uFaceOffset;
     shader.uniforms.uEyeAnim = squishUniforms.uEyeAnim;
     shader.uniforms.uEyeGaze = squishUniforms.uEyeGaze;
-    shader.uniforms.uLocalCursorPos = squishUniforms.uLocalCursorPos;
-    shader.uniforms.uCursorActive = squishUniforms.uCursorActive;
-    shader.uniforms.uCursorRadius = squishUniforms.uCursorRadius;
-    shader.uniforms.uCursorIndent = squishUniforms.uCursorIndent;
-    shader.uniforms.uNeighborSquish = squishUniforms.uNeighborSquish;
-    shader.uniforms.uNeighborCount = squishUniforms.uNeighborCount;
-    shader.uniforms.uSquishBevel = squishUniforms.uSquishBevel;
-    shader.uniforms.uLocalNeighbors = squishUniforms.uLocalNeighbors;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', EYE_COMMON_INJECT)

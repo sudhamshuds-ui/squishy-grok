@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Physics } from '@react-three/rapier';
-import { MAX_SQUISH_NEIGHBORS } from '../materials/squishMaterial';
+import { computeFaceSquishOffset, MAX_SQUISH_NEIGHBORS } from '../materials/squishMaterial';
 import { getPlushieById } from '../registry';
 import type {
   ContainerDimensions,
@@ -213,6 +213,7 @@ export function PlushieScene({
   const clearingRef = useRef(clearing);
   const clearScaleRef = useRef(1);
   const bgRef = useRef<THREE.Color | null>(null);
+  const auraMeshRef = useRef<THREE.Mesh | null>(null);
   const auraMatRef = useRef<THREE.ShaderMaterial | null>(null);
   const auraInitialUniforms = useMemo(() => ({ uDarkMode: { value: 0 } }), []);
   const isFullRef = useRef(plushies.length >= maxCount);
@@ -561,7 +562,7 @@ export function PlushieScene({
 
   // Main 60fps zero-G physics, wind/turbulence, drag, squash & stretch, and squish shader loop
   useFrame((_state, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
+    const dt = Math.min(rawDelta, 1 / 30);
     const nowSec = performance.now() * 0.001;
     const cfg = configRef.current;
     const cursor = cursorRef.current;
@@ -575,6 +576,9 @@ export function PlushieScene({
       dmAlpha,
     );
     const darkFactor = darkModeSmoothRef.current;
+    if (auraMeshRef.current) {
+      auraMeshRef.current.visible = darkFactor > 0.004;
+    }
     if (auraMatRef.current) {
       auraMatRef.current.uniforms.uDarkMode.value = darkFactor;
     }
@@ -674,8 +678,8 @@ export function PlushieScene({
     const tiltMag = Math.hypot(tiltX, tiltY);
     const hasTilt = tiltMag > 0.015;
 
-    // Cap vertex-shader squish neighbors to 3 on mobile phones (halves GPU vertex squish cost during dense gyro piles)
-    const maxSquishNeighbors = edgeToEdgeMobile ? 3 : MAX_SQUISH_NEIGHBORS;
+    // Keep full MAX_SQUISH_NEIGHBORS on both desktop & mobile so densely packed gyro piles never swap/pop shapes
+    const maxSquishNeighbors = MAX_SQUISH_NEIGHBORS;
 
     // 3. Per-plushie calm zero-G floating, gyro tilt drift, free rolling, soft shock absorption, and reactive expressions
     for (let i = 0; i < count; i++) {
@@ -950,20 +954,23 @@ export function PlushieScene({
         );
       }
 
-      // Soft containment safeguard so no plushie ever tunnels outside the invisible cavity
-      const limX = container.width * 0.5 - h.visualRadius * 0.72;
-      const limY = container.height * 0.5 - h.visualRadius * 0.72;
-      const limZ = container.depth * 0.5 - h.visualRadius * 0.65;
+      // Tunnel-escape containment safeguard (only fires if a body genuinely escapes outside the physical walls)
+      const escapeX = container.width * 0.5 + 0.25;
+      const escapeY = container.height * 0.5 + 0.25;
+      const escapeZ = container.depth * 0.5 + 0.25;
       if (
-        Math.abs(h.worldPos.x) > limX + 0.15 ||
-        Math.abs(h.worldPos.y) > limY + 0.15 ||
-        Math.abs(h.worldPos.z) > limZ + 0.15
+        Math.abs(h.worldPos.x) > escapeX ||
+        Math.abs(h.worldPos.y) > escapeY ||
+        Math.abs(h.worldPos.z) > escapeZ
       ) {
+        const safeX = container.width * 0.5 - h.visualRadius * 0.65;
+        const safeY = container.height * 0.5 - h.visualRadius * 0.65;
+        const safeZ = container.depth * 0.5 - h.visualRadius * 0.6;
         h.body.setTranslation(
           {
-            x: THREE.MathUtils.clamp(h.worldPos.x, -limX, limX),
-            y: THREE.MathUtils.clamp(h.worldPos.y, -limY, limY),
-            z: THREE.MathUtils.clamp(h.worldPos.z, -limZ, limZ),
+            x: THREE.MathUtils.clamp(h.worldPos.x, -safeX, safeX),
+            y: THREE.MathUtils.clamp(h.worldPos.y, -safeY, safeY),
+            z: THREE.MathUtils.clamp(h.worldPos.z, -safeZ, safeZ),
           },
           true,
         );
@@ -996,8 +1003,8 @@ export function PlushieScene({
 
       const impactMag = _tmpAccel.length();
       const speedMag = _tmpVel.length();
-      // Small deadzone on impactMag eliminates Rapier resting-contact micro-jitter while keeping juicy bounces
-      const cleanImpact = Math.max(0, impactMag - 0.18);
+      // Deadzone on impactMag eliminates Rapier resting-contact micro-jitter while keeping juicy bounces
+      const cleanImpact = Math.max(0, impactMag - 0.26);
       const targetSquash = THREE.MathUtils.clamp(
         (speedMag * 0.036 + cleanImpact * 0.16 + cursorProximity * 0.15) *
           (cfg.squashStretch / 0.22),
@@ -1107,8 +1114,8 @@ export function PlushieScene({
           }
         }
 
-        // Cutoff strictly beyond (1.0 + bevel) so excess is guaranteed 0.0 before entering/leaving array (zero snapping!)
-        const squishThreshold = sumR * 1.28;
+        // Cutoff strictly beyond entryFade (1.24) so deformation is guaranteed 0.0 before entering/leaving array
+        const squishThreshold = sumR * 1.245;
         if (distSq < squishThreshold * squishThreshold && distSq > 1e-6) {
           if (foundCount < maxSquishNeighbors) {
             _neighborScratch[foundCount].distSq = distSq;
@@ -1154,6 +1161,7 @@ export function PlushieScene({
         const planeDist = dist * ratio * invMeshScale;
         uniforms.uLocalNeighbors.value[k].set(_tmpDir.x, _tmpDir.y, _tmpDir.z, planeDist);
       }
+      computeFaceSquishOffset(uniforms, uniforms.uFaceOffset.value);
 
       // Temporally smooth bounce direction, color, and strength so highlights NEVER jump or flicker
       const bounceLerp = 1 - Math.exp(-5.5 * dt);
@@ -1425,8 +1433,8 @@ export function PlushieScene({
         onBoundsProject={onBoundsProject}
       />
 
-      {/* Subtle radial glow backdrop behind the cluster in Dark Mode */}
-      <mesh position={[0, -0.1, -1.75]} renderOrder={-1}>
+      {/* Subtle radial glow backdrop behind the cluster in Dark Mode (hidden in Light Mode to save full-screen fillrate) */}
+      <mesh ref={auraMeshRef} visible={false} position={[0, -0.1, -1.75]} renderOrder={-1}>
         <planeGeometry args={[container.width * 2.2, container.height * 2.0]} />
         <shaderMaterial
           ref={auraMatRef}
@@ -1452,8 +1460,12 @@ export function PlushieScene({
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
-      {/* Zero-G Rapier physics world (fixed 1/60 step) */}
-      <Physics gravity={[0, config.gravity, 0]} timeStep={1 / 60}>
+      {/* Zero-G Rapier physics world (frame-locked vary step: zero multi-substep spiral & zero squish phase jitter) */}
+      <Physics
+        gravity={[0, config.gravity, 0]}
+        timeStep="vary"
+        numSolverIterations={edgeToEdgeMobile ? 3 : 4}
+      >
         <ContainerWalls
           key={`${container.width.toFixed(2)}-${container.height.toFixed(2)}`}
           container={container}

@@ -457,11 +457,8 @@ export function PlushiePit({
   }, [syncPageTheme, darkMode, backgroundColor]);
 
   const canvasDpr = useMemo<[number, number]>(
-    () =>
-      typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-        ? [1, 1.08]
-        : [1, 1.5],
-    [],
+    () => (isCoarsePointer ? [1, 1.25] : [1, 1.5]),
+    [isCoarsePointer],
   );
 
   return (
@@ -477,7 +474,7 @@ export function PlushiePit({
           dpr={canvasDpr}
           camera={{ position: [0, -0.32, 12.6], fov: 34, near: 0.1, far: 50 }}
           gl={{
-            antialias: true,
+            antialias: !isCoarsePointer,
             stencil: false,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
