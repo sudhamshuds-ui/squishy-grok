@@ -672,7 +672,7 @@
 
 @media (max-width: 560px) {
   .plushie-dock-anchor {
-    bottom: 18px;
+    bottom: 14px;
   }
 
   .plushie-dock {
@@ -689,7 +689,7 @@
 
 @media (display-mode: standalone) and (max-width: 560px) {
   .plushie-dock-anchor {
-    bottom: 22px;
+    bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) - 12px));
   }
 }
 

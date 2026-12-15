@@ -34,6 +34,22 @@ body,
   transition: background-color 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* iOS Home Screen PWA quirk: 100% / inset:0 stops ~60px short of the physical bottom edge;
+   100lvh stretches truly edge-to-edge behind the status bar and home indicator */
+@media (display-mode: standalone) {
+  html,
+  body,
+  #root,
+  .gallery-stage {
+    height: 100vh;
+    height: 100lvh;
+  }
+
+  .gallery-stage {
+    bottom: auto;
+  }
+}
+
 .gallery-header {
   position: absolute;
   top: calc(20px + env(safe-area-inset-top, 0px));
