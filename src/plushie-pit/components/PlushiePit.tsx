@@ -456,10 +456,7 @@ export function PlushiePit({
     if (meta) meta.setAttribute('content', bg);
   }, [syncPageTheme, darkMode, backgroundColor]);
 
-  const canvasDpr = useMemo<[number, number]>(
-    () => (isCoarsePointer ? [1, 1.25] : [1, 1.5]),
-    [isCoarsePointer],
-  );
+  const canvasDpr = useMemo<[number, number]>(() => [1, 1.5], []);
 
   return (
     <div
@@ -513,6 +510,9 @@ export function PlushiePit({
           />
         ))}
       </div>
+
+      {/* Soft progressive bottom edge fade on mobile matching the top status-bar fade */}
+      {isMobilePhone && <div className="plushie-bottom-fade" aria-hidden="true" />}
 
       {/* Subtle starter gallery cue (desktop shows exact projected dotted box; mobile stays clean edge-to-edge) */}
       <div

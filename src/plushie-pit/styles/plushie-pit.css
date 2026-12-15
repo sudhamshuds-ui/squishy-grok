@@ -63,10 +63,40 @@
   }
 }
 
+/* Soft progressive bottom edge fade on mobile (matches iOS top status-bar fade with zero backdrop-filter cost) */
+.plushie-bottom-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(108px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+  z-index: 10;
+  background: linear-gradient(
+    to top,
+    rgba(246, 245, 242, 0.94) 0%,
+    rgba(246, 245, 242, 0.72) 34%,
+    rgba(246, 245, 242, 0.28) 68%,
+    rgba(246, 245, 242, 0) 100%
+  );
+  transition: opacity 220ms var(--plushie-ease-out);
+}
+
+.plushie-pit-root[data-theme='dark'] .plushie-bottom-fade {
+  background: linear-gradient(
+    to top,
+    rgba(9, 10, 16, 0.94) 0%,
+    rgba(9, 10, 16, 0.72) 34%,
+    rgba(9, 10, 16, 0.28) 68%,
+    rgba(9, 10, 16, 0) 100%
+  );
+}
+
 /* Subtle empty-state gallery cue (asymmetric: 220ms enter, 150ms exit) */
 .plushie-empty-cue {
   position: absolute;
   inset: 0;
+  z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: center;
