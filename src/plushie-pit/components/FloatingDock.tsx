@@ -7,10 +7,13 @@ interface FloatingDockProps {
   maxCount: number;
   autoFilling: boolean;
   darkMode: boolean;
+  canGyro?: boolean;
+  gyroEnabled?: boolean;
   canFullscreen?: boolean;
   isFullscreen?: boolean;
   onToggleAutoFill: () => void;
   onToggleDarkMode: () => void;
+  onToggleGyro?: () => void;
   onToggleFullscreen?: () => void;
   onClear: () => void;
 }
@@ -20,10 +23,13 @@ export const FloatingDock = memo(function FloatingDock({
   maxCount,
   autoFilling,
   darkMode,
+  canGyro = false,
+  gyroEnabled = false,
   canFullscreen = false,
   isFullscreen = false,
   onToggleAutoFill,
   onToggleDarkMode,
+  onToggleGyro,
   onToggleFullscreen,
   onClear,
 }: FloatingDockProps) {
@@ -186,7 +192,42 @@ export const FloatingDock = memo(function FloatingDock({
           </span>
         </button>
 
-        {/* Capability-gated Fullscreen toggle (hides Chrome UI on Android & desktop) */}
+        {/* Capability-gated Phone Tilt / Gyro toggle (iOS & Android touch devices only) */}
+        {canGyro && onToggleGyro && (
+          <button
+            id="btn-toggle-gyro"
+            type="button"
+            className={clsx(
+              'plushie-dock-btn',
+              'plushie-dock-btn-icon',
+              gyroEnabled && 'is-active',
+            )}
+            onClick={onToggleGyro}
+            aria-label={gyroEnabled ? 'Disable phone tilt physics' : 'Enable phone tilt physics'}
+            aria-pressed={gyroEnabled}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect
+                x="5"
+                y="2.4"
+                width="6"
+                height="11.2"
+                rx="1.6"
+                transform="rotate(-14 8 8)"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M2.2 6.4C1.8 7.5 1.8 8.7 2.2 9.8M13.8 6.2C14.2 7.3 14.2 8.5 13.8 9.6"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        )}
+
+        {/* Capability-gated Fullscreen toggle (hides Chrome UI on Android phones) */}
         {canFullscreen && onToggleFullscreen && (
           <button
             id="btn-toggle-fullscreen"

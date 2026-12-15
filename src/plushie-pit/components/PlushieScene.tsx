@@ -21,6 +21,12 @@ export interface ProjectedCavityBounds {
   centerYOffset: number;
 }
 
+export interface GyroTiltState {
+  active: boolean;
+  x: number;
+  y: number;
+}
+
 interface PlushieSceneProps {
   container: ContainerDimensions;
   registry: PlushieDefinition[];
@@ -30,6 +36,8 @@ interface PlushieSceneProps {
   backgroundColor: string;
   darkMode: boolean;
   clearing?: boolean;
+  edgeToEdgeMobile?: boolean;
+  tiltRef?: { current: GyroTiltState };
   onSpawnAt: (x: number, y: number, z?: number) => void;
   onTapRipple?: (clientX: number, clientY: number) => void;
   onBoundsProject?: (bounds: ProjectedCavityBounds) => void;
@@ -97,9 +105,11 @@ const DRAG_THRESHOLD_WORLD = 0.14;
  */
 function ResponsiveCameraRig({
   container,
+  edgeToEdgeMobile = false,
   onBoundsProject,
 }: {
   container: ContainerDimensions;
+  edgeToEdgeMobile?: boolean;
   onBoundsProject?: (bounds: ProjectedCavityBounds) => void;
 }) {
   const { camera, size } = useThree();
@@ -113,23 +123,34 @@ function ResponsiveCameraRig({
     const halfTanV = Math.tan(vFovRad * 0.5);
     const halfTanH = halfTanV * aspect;
 
-    // Adaptive gallery margins across all phone sizes:
-    // - Narrow portrait phones (< 0.72 aspect): tighter horizontal margin so bots fill the screen generously
-    // - Short / landscape phones (height < 520px): extra vertical clearance for the bottom floating dock
-    const isPortraitPhone = aspect < 0.72;
+    // Adaptive framing:
+    // - Mobile phones (edgeToEdgeMobile): hug the phone's physical glass edges with clean status-bar + dock clearance
+    // - Desktop: generous centered gallery margins
     const isShortViewport = h < 520;
-    const widthMargin = isPortraitPhone ? 1.15 : 1.4;
-    const heightMargin = isShortViewport ? 1.56 : isPortraitPhone ? 1.38 : 1.48;
+    const widthMargin = edgeToEdgeMobile ? 1.03 : aspect < 0.72 ? 1.15 : 1.4;
+    const heightMargin = edgeToEdgeMobile
+      ? isShortViewport
+        ? 1.24
+        : 1.14
+      : isShortViewport
+        ? 1.56
+        : 1.48;
 
     const targetH = container.height * heightMargin;
     const targetW = container.width * widthMargin;
 
     const distV = (targetH * 0.5) / halfTanV;
     const distH = (targetW * 0.5) / halfTanH;
-    const zDist = Math.max(distV, distH, 11.4);
+    const zDist = Math.max(distV, distH, edgeToEdgeMobile ? 9.6 : 11.4);
 
-    // Shift lookAt slightly down so the 3D cavity sits centered above the bottom floating dock
-    const dockShiftY = isShortViewport ? -0.46 : isPortraitPhone ? -0.28 : -0.34;
+    // Shift lookAt slightly down so the 3D cavity sits cleanly above the bottom floating dock
+    const dockShiftY = edgeToEdgeMobile
+      ? isShortViewport
+        ? -0.34
+        : -0.22
+      : isShortViewport
+        ? -0.46
+        : -0.34;
     camera.position.set(0, dockShiftY + 0.04, zDist);
     camera.lookAt(0, dockShiftY, 0);
     camera.updateProjectionMatrix();
@@ -159,6 +180,7 @@ function ResponsiveCameraRig({
     container.height,
     container.width,
     container.depth,
+    edgeToEdgeMobile,
     onBoundsProject,
   ]);
 
@@ -174,6 +196,8 @@ export function PlushieScene({
   backgroundColor,
   darkMode,
   clearing = false,
+  edgeToEdgeMobile = false,
+  tiltRef,
   onSpawnAt,
   onTapRipple,
   onBoundsProject,
@@ -182,6 +206,7 @@ export function PlushieScene({
   const handlesRef = useRef<Map<number, PlushieRuntimeHandle>>(new Map());
   const heroReadyFiredRef = useRef(false);
   const onHeroReadyRef = useRef(onHeroReady);
+  const smoothTiltRef = useRef({ x: 0, y: 0 });
   const configRef = useRef(config);
   const darkModeTargetRef = useRef(darkMode ? 1 : 0);
   const darkModeSmoothRef = useRef(darkMode ? 1 : 0);
@@ -637,7 +662,19 @@ export function PlushieScene({
     const wallHalfD = container.depth * 0.5;
     const wallShockZone = 0.24;
 
-    // 3. Per-plushie calm zero-G floating, free rolling, soft shock absorption, and reactive expressions
+    // Low-pass filter phone gyro tilt into a silky zero-G snowglobe drift vector
+    const tiltAlpha = 1 - Math.exp(-7.5 * dt);
+    const rawTilt = tiltRef?.current;
+    const targetTiltX = rawTilt && rawTilt.active && !reduceMotion ? rawTilt.x : 0;
+    const targetTiltY = rawTilt && rawTilt.active && !reduceMotion ? rawTilt.y : 0;
+    smoothTiltRef.current.x = THREE.MathUtils.lerp(smoothTiltRef.current.x, targetTiltX, tiltAlpha);
+    smoothTiltRef.current.y = THREE.MathUtils.lerp(smoothTiltRef.current.y, targetTiltY, tiltAlpha);
+    const tiltX = smoothTiltRef.current.x;
+    const tiltY = smoothTiltRef.current.y;
+    const tiltMag = Math.hypot(tiltX, tiltY);
+    const hasTilt = tiltMag > 0.015;
+
+    // 3. Per-plushie calm zero-G floating, gyro tilt drift, free rolling, soft shock absorption, and reactive expressions
     for (let i = 0; i < count; i++) {
       const h = handles[i];
       const uniforms = h.squishUniforms;
@@ -649,7 +686,7 @@ export function PlushieScene({
 
       const isSoloHero = count === 1;
 
-      if (isSoloHero) {
+      if (isSoloHero && tiltMag < 0.14) {
         // Solo starter bot: stays calmly centered, levitating gradually up & down while looking around
         const levY = reduceMotion ? 0.14 : 0.14 + Math.sin(nowSec * 1.55) * 0.15;
         const holdK = 8.0;
@@ -829,6 +866,21 @@ export function PlushieScene({
               true,
             );
           }
+        }
+
+        // 3b-3. Buoyant zero-G phone gyro tilt drift (snowglobe glide toward tilted edge)
+        if (hasTilt) {
+          const tiltGain = 5.8;
+          _tmpForce.x += tiltX * tiltGain;
+          _tmpForce.y += tiltY * tiltGain;
+          h.body.applyTorqueImpulse(
+            {
+              x: -tiltY * 0.055 * mass * dt,
+              y: tiltX * 0.055 * mass * dt,
+              z: -tiltX * 0.045 * mass * dt,
+            },
+            true,
+          );
         }
       }
 
@@ -1384,7 +1436,11 @@ export function PlushieScene({
   return (
     <>
       <color ref={bgRef} attach="background" args={[darkMode ? '#090a10' : backgroundColor]} />
-      <ResponsiveCameraRig container={container} onBoundsProject={onBoundsProject} />
+      <ResponsiveCameraRig
+        container={container}
+        edgeToEdgeMobile={edgeToEdgeMobile}
+        onBoundsProject={onBoundsProject}
+      />
 
       {/* Subtle radial glow backdrop behind the cluster in Dark Mode */}
       <mesh position={[0, -0.1, -1.75]} renderOrder={-1}>
@@ -1415,7 +1471,10 @@ export function PlushieScene({
 
       {/* Zero-G Rapier physics world (fixed 1/60 step) */}
       <Physics gravity={[0, config.gravity, 0]} timeStep={1 / 60}>
-        <ContainerWalls container={container} />
+        <ContainerWalls
+          key={`${container.width.toFixed(2)}-${container.height.toFixed(2)}`}
+          container={container}
+        />
         {plushies.map((instance) => (
           <PlushieBody
             key={instance.id}

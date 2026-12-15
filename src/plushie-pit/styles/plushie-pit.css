@@ -337,7 +337,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 6px 2px;
+  padding: 3px 6px 7px 4px;
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -391,9 +391,9 @@
 
 .plushie-counter-bar {
   position: absolute;
-  left: 2px;
-  right: 6px;
-  bottom: 0;
+  left: 8px;
+  right: 10px;
+  bottom: 1px;
   height: 2px;
   border-radius: 999px;
   background: rgba(28, 25, 23, 0.08);
@@ -657,7 +657,7 @@
 
 @media (max-width: 560px) {
   .plushie-dock-anchor {
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) - 14px));
   }
 
   .plushie-dock {

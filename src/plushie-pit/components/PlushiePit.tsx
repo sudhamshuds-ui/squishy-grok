@@ -17,7 +17,11 @@ import type {
   PlushiePitProps,
 } from '../types';
 import { FloatingDock } from './FloatingDock';
-import { PlushieScene, type ProjectedCavityBounds } from './PlushieScene';
+import {
+  PlushieScene,
+  type GyroTiltState,
+  type ProjectedCavityBounds,
+} from './PlushieScene';
 import '../styles/plushie-pit.css';
 
 interface TapRipple {
@@ -62,7 +66,7 @@ export function PlushiePit({
   // Defensive boundary clamps so invalid external props never crash or freeze the simulation
   const safeMaxCount = Math.max(1, Math.min(96, Math.round(Number.isFinite(maxCount) ? maxCount : DEFAULT_MAX_PLUSHIES)));
   const safeRegistry = registry.length > 0 ? registry : DEFAULT_PLUSHIE_REGISTRY;
-  const safeContainer = useMemo<ContainerDimensions>(
+  const baseContainer = useMemo<ContainerDimensions>(
     () => ({
       width: Math.max(1.8, Number.isFinite(container.width) ? container.width : DEFAULT_CONTAINER.width),
       height: Math.max(1.8, Number.isFinite(container.height) ? container.height : DEFAULT_CONTAINER.height),
@@ -70,6 +74,64 @@ export function PlushiePit({
     }),
     [container.width, container.height, container.depth],
   );
+
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  const isCoarsePointer =
+    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+
+  // On standalone mobile phones, expand the invisible 3D bounding box to hug the phone's screen edges
+  const isMobilePhone =
+    syncPageTheme &&
+    (viewport.w <= 600 || (isCoarsePointer && viewport.h <= 520));
+
+  const safeContainer = useMemo<ContainerDimensions>(() => {
+    if (!isMobilePhone) return baseContainer;
+    if (viewport.w < viewport.h) {
+      // Portrait phone: keep 5.4 world width (~5 bots across) and match usable screen height
+      const usableH = Math.max(260, viewport.h - 108);
+      const mobileH = THREE.MathUtils.clamp(
+        baseContainer.width * (usableH / Math.max(240, viewport.w)),
+        6.0,
+        10.4,
+      );
+      return {
+        width: baseContainer.width,
+        height: Number(mobileH.toFixed(2)),
+        depth: baseContainer.depth,
+      };
+    }
+    // Landscape phone: expand width to match the wide screen while keeping dock clearance
+    const usableH = Math.max(220, viewport.h - 72);
+    const mobileH = 4.9;
+    const mobileW = THREE.MathUtils.clamp(
+      mobileH * (viewport.w / usableH),
+      6.2,
+      11.0,
+    );
+    return {
+      width: Number(mobileW.toFixed(2)),
+      height: mobileH,
+      depth: baseContainer.depth,
+    };
+  }, [isMobilePhone, viewport.w, viewport.h, baseContainer]);
 
   const config = useMemo<PhysicsSquishConfig>(
     () => ({
@@ -81,6 +143,8 @@ export function PlushiePit({
 
   const frameMaskId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const tiltRef = useRef<GyroTiltState>({ active: false, x: 0, y: 0 });
+  const gyroBaseBetaRef = useRef<number | null>(null);
   const [plushies, setPlushies] = useState<PlushieInstance[]>(() => [
     createHeroPlushie(safeRegistry, 1),
   ]);
@@ -88,6 +152,7 @@ export function PlushiePit({
   const [clearing, setClearing] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [gyroEnabled, setGyroEnabled] = useState(false);
   const [ripples, setRipples] = useState<TapRipple[]>([]);
   const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({ w: 470, h: 557 });
   const [introPhase, setIntroPhase] = useState<IntroPhase>(() =>
@@ -100,10 +165,16 @@ export function PlushiePit({
   // Capability-gated Fullscreen API support (touch phones like Android Chrome only; hidden on desktop & embedded)
   const canFullscreen =
     syncPageTheme &&
-    typeof window !== 'undefined' &&
     typeof document !== 'undefined' &&
-    window.matchMedia('(pointer: coarse)').matches &&
+    isCoarsePointer &&
     Boolean(document.fullscreenEnabled);
+
+  // Capability-gated phone gyro/tilt support (touch devices with DeviceOrientationEvent; hidden on desktop)
+  const canGyro =
+    syncPageTheme &&
+    typeof window !== 'undefined' &&
+    isCoarsePointer &&
+    'DeviceOrientationEvent' in window;
 
   useEffect(() => {
     if (!canFullscreen) return;
@@ -125,6 +196,91 @@ export function PlushiePit({
       });
     }
   }, [canFullscreen]);
+
+  // Listen to device orientation when gyro is enabled (auto-calibrated to user's comfortable hold angle)
+  useEffect(() => {
+    const tilt = tiltRef.current;
+    if (!gyroEnabled) {
+      tilt.active = false;
+      tilt.x = 0;
+      tilt.y = 0;
+      gyroBaseBetaRef.current = null;
+      return;
+    }
+
+    tilt.active = true;
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (typeof ev.beta !== 'number' || typeof ev.gamma !== 'number') return;
+
+      if (gyroBaseBetaRef.current === null) {
+        gyroBaseBetaRef.current = THREE.MathUtils.clamp(ev.beta, 12, 72);
+      }
+
+      const relGamma = THREE.MathUtils.clamp(ev.gamma / 34, -1, 1);
+      const relBeta = THREE.MathUtils.clamp((ev.beta - gyroBaseBetaRef.current) / 34, -1, 1);
+
+      // Rotate tilt vector to match current screen orientation (portrait vs landscape)
+      const angle = window.screen.orientation?.angle ?? 0;
+      let tx = relGamma;
+      let ty = -relBeta;
+      if (angle === 90) {
+        tx = relBeta;
+        ty = relGamma;
+      } else if (angle === 270 || angle === -90) {
+        tx = -relBeta;
+        ty = -relGamma;
+      } else if (angle === 180) {
+        tx = -relGamma;
+        ty = relBeta;
+      }
+
+      // Soft radial deadzone removes micro hand jitter
+      const mag = Math.hypot(tx, ty);
+      if (mag < 0.08) {
+        tilt.x = 0;
+        tilt.y = 0;
+      } else {
+        const scaled = Math.min(1, (mag - 0.08) / 0.92);
+        tilt.x = (tx / mag) * scaled;
+        tilt.y = (ty / mag) * scaled;
+      }
+    };
+
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => {
+      window.removeEventListener('deviceorientation', onOrientation);
+      tilt.active = false;
+      tilt.x = 0;
+      tilt.y = 0;
+    };
+  }, [gyroEnabled]);
+
+  const handleToggleGyro = useCallback(async () => {
+    if (!canGyro) return;
+    if (gyroEnabled) {
+      setGyroEnabled(false);
+      return;
+    }
+
+    // iOS 13+ Safari / Standalone PWA requires explicit permission inside a user tap
+    const DevOrient = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof DevOrient.requestPermission === 'function') {
+      try {
+        const res = await DevOrient.requestPermission();
+        if (res === 'granted') {
+          gyroBaseBetaRef.current = null;
+          setGyroEnabled(true);
+        }
+      } catch {
+        // User dismissed or motion access denied in iOS Settings
+      }
+    } else {
+      gyroBaseBetaRef.current = null;
+      setGyroEnabled(true);
+    }
+  }, [canGyro, gyroEnabled]);
 
   const nextIdRef = useRef(2);
   const nextRippleIdRef = useRef(1);
@@ -337,6 +493,8 @@ export function PlushiePit({
               backgroundColor={backgroundColor}
               darkMode={darkMode}
               clearing={clearing}
+              edgeToEdgeMobile={isMobilePhone}
+              tiltRef={tiltRef}
               onSpawnAt={spawnAt}
               onTapRipple={handleTapRipple}
               onBoundsProject={handleBoundsProject}
@@ -378,8 +536,8 @@ export function PlushiePit({
                   y={1}
                   width={Math.max(2, frameSize.w - 2)}
                   height={Math.max(2, frameSize.h - 2)}
-                  rx={32}
-                  ry={32}
+                  rx={isMobilePhone ? 24 : 32}
+                  ry={isMobilePhone ? 24 : 32}
                   fill="none"
                   stroke="white"
                   strokeWidth={4}
@@ -393,8 +551,8 @@ export function PlushiePit({
               y={1}
               width={Math.max(2, frameSize.w - 2)}
               height={Math.max(2, frameSize.h - 2)}
-              rx={32}
-              ry={32}
+              rx={isMobilePhone ? 24 : 32}
+              ry={isMobilePhone ? 24 : 32}
               fill="none"
               stroke="currentColor"
               strokeWidth={1.5}
@@ -417,10 +575,13 @@ export function PlushiePit({
           maxCount={safeMaxCount}
           autoFilling={activeAutoFill}
           darkMode={darkMode}
+          canGyro={canGyro}
+          gyroEnabled={gyroEnabled}
           canFullscreen={canFullscreen}
           isFullscreen={isFullscreen}
           onToggleAutoFill={handleToggleAutoFill}
           onToggleDarkMode={handleToggleDarkMode}
+          onToggleGyro={handleToggleGyro}
           onToggleFullscreen={handleToggleFullscreen}
           onClear={handleClear}
         />
