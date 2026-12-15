@@ -63,21 +63,37 @@
   }
 }
 
-/* Soft progressive bottom edge fade on mobile (matches iOS top status-bar fade with zero backdrop-filter cost) */
+/* Progressive bottom blur + soft edge fade on mobile (starts above the dock, matching iOS's top status-bar blur) */
 .plushie-bottom-fade {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: calc(108px + env(safe-area-inset-bottom, 0px));
+  height: calc(164px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
   z-index: 10;
   background: linear-gradient(
     to top,
-    rgba(246, 245, 242, 0.94) 0%,
-    rgba(246, 245, 242, 0.72) 34%,
-    rgba(246, 245, 242, 0.28) 68%,
+    rgba(246, 245, 242, 0.96) 0%,
+    rgba(246, 245, 242, 0.84) 36%,
+    rgba(246, 245, 242, 0.42) 66%,
     rgba(246, 245, 242, 0) 100%
+  );
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    #000 44%,
+    rgba(0, 0, 0, 0.55) 70%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    #000 44%,
+    rgba(0, 0, 0, 0.55) 70%,
+    transparent 100%
   );
   transition: opacity 220ms var(--plushie-ease-out);
 }
@@ -85,9 +101,9 @@
 .plushie-pit-root[data-theme='dark'] .plushie-bottom-fade {
   background: linear-gradient(
     to top,
-    rgba(9, 10, 16, 0.94) 0%,
-    rgba(9, 10, 16, 0.72) 34%,
-    rgba(9, 10, 16, 0.28) 68%,
+    rgba(9, 10, 16, 0.96) 0%,
+    rgba(9, 10, 16, 0.84) 36%,
+    rgba(9, 10, 16, 0.42) 66%,
     rgba(9, 10, 16, 0) 100%
   );
 }
@@ -647,6 +663,11 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+
+  .plushie-bottom-fade {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @media (prefers-contrast: more) {
@@ -804,6 +825,10 @@
 }
 
 @media (max-height: 520px) {
+  .plushie-bottom-fade {
+    height: calc(108px + env(safe-area-inset-bottom, 0px));
+  }
+
   .plushie-empty-frame {
     padding-bottom: 66px;
   }
