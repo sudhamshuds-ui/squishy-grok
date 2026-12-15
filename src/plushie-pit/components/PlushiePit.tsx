@@ -97,10 +97,12 @@ export function PlushiePit({
       : 'loading',
   );
 
-  // Capability-gated Fullscreen API support (Android Chrome & desktop; hidden when embedded or unsupported)
+  // Capability-gated Fullscreen API support (touch phones like Android Chrome only; hidden on desktop & embedded)
   const canFullscreen =
     syncPageTheme &&
+    typeof window !== 'undefined' &&
     typeof document !== 'undefined' &&
+    window.matchMedia('(pointer: coarse)').matches &&
     Boolean(document.fullscreenEnabled);
 
   useEffect(() => {
