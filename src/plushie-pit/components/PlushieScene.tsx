@@ -106,21 +106,32 @@ function ResponsiveCameraRig({
 
   useEffect(() => {
     if (!(camera instanceof THREE.PerspectiveCamera)) return;
-    const aspect = Math.max(0.45, size.width / Math.max(1, size.height));
+    const w = Math.max(1, size.width);
+    const h = Math.max(1, size.height);
+    const aspect = Math.max(0.36, w / h);
     const vFovRad = THREE.MathUtils.degToRad(camera.fov);
     const halfTanV = Math.tan(vFovRad * 0.5);
     const halfTanH = halfTanV * aspect;
 
-    // Comfortable gallery margins with extra bottom room for the floating dock
-    const targetH = container.height * 1.48;
-    const targetW = container.width * 1.4;
+    // Adaptive gallery margins across all phone sizes:
+    // - Narrow portrait phones (< 0.72 aspect): tighter horizontal margin so bots fill the screen generously
+    // - Short / landscape phones (height < 520px): extra vertical clearance for the bottom floating dock
+    const isPortraitPhone = aspect < 0.72;
+    const isShortViewport = h < 520;
+    const widthMargin = isPortraitPhone ? 1.15 : 1.4;
+    const heightMargin = isShortViewport ? 1.56 : isPortraitPhone ? 1.38 : 1.48;
+
+    const targetH = container.height * heightMargin;
+    const targetW = container.width * widthMargin;
 
     const distV = (targetH * 0.5) / halfTanV;
     const distH = (targetW * 0.5) / halfTanH;
-    const zDist = Math.max(distV, distH, 11.8);
+    const zDist = Math.max(distV, distH, 11.4);
 
-    camera.position.set(0, -0.32, zDist);
-    camera.lookAt(0, -0.36, 0);
+    // Shift lookAt slightly down so the 3D cavity sits centered above the bottom floating dock
+    const dockShiftY = isShortViewport ? -0.46 : isPortraitPhone ? -0.28 : -0.34;
+    camera.position.set(0, dockShiftY + 0.04, zDist);
+    camera.lookAt(0, dockShiftY, 0);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 

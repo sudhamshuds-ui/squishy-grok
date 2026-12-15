@@ -7,8 +7,11 @@ interface FloatingDockProps {
   maxCount: number;
   autoFilling: boolean;
   darkMode: boolean;
+  canFullscreen?: boolean;
+  isFullscreen?: boolean;
   onToggleAutoFill: () => void;
   onToggleDarkMode: () => void;
+  onToggleFullscreen?: () => void;
   onClear: () => void;
 }
 
@@ -17,8 +20,11 @@ export const FloatingDock = memo(function FloatingDock({
   maxCount,
   autoFilling,
   darkMode,
+  canFullscreen = false,
+  isFullscreen = false,
   onToggleAutoFill,
   onToggleDarkMode,
+  onToggleFullscreen,
   onClear,
 }: FloatingDockProps) {
   const isFull = count >= maxCount;
@@ -179,6 +185,55 @@ export const FloatingDock = memo(function FloatingDock({
             </span>
           </span>
         </button>
+
+        {/* Capability-gated Fullscreen toggle (hides Chrome UI on Android & desktop) */}
+        {canFullscreen && onToggleFullscreen && (
+          <button
+            id="btn-toggle-fullscreen"
+            type="button"
+            className="plushie-dock-btn plushie-dock-btn-icon"
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={isFullscreen}
+          >
+            <span className="plushie-morph-stack" aria-hidden="true">
+              <span
+                className={clsx(
+                  'plushie-morph-item',
+                  'plushie-morph-icon',
+                  !isFullscreen && 'is-current',
+                )}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M2.5 6V3.5C2.5 2.95 2.95 2.5 3.5 2.5H6M10 2.5H12.5C13.05 2.5 13.5 2.95 13.5 3.5V6M13.5 10V12.5C13.5 13.05 13.05 13.5 12.5 13.5H10M6 13.5H3.5C2.95 13.5 2.5 13.05 2.5 12.5V10"
+                    stroke="currentColor"
+                    strokeWidth="1.45"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span
+                className={clsx(
+                  'plushie-morph-item',
+                  'plushie-morph-icon',
+                  isFullscreen && 'is-current',
+                )}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M6 2.5V5C6 5.55 5.55 6 5 6H2.5M13.5 6H11C10.45 6 10 5.55 10 5V2.5M10 13.5V11C10 10.45 10.45 10 11 10H13.5M2.5 10H5C5.55 10 6 10.45 6 11V13.5"
+                    stroke="currentColor"
+                    strokeWidth="1.45"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+            </span>
+          </button>
+        )}
       </nav>
     </div>
   );

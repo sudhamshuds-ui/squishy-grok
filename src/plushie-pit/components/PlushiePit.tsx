@@ -87,6 +87,7 @@ export function PlushiePit({
   const [autoFilling, setAutoFilling] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [ripples, setRipples] = useState<TapRipple[]>([]);
   const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({ w: 470, h: 557 });
   const [introPhase, setIntroPhase] = useState<IntroPhase>(() =>
@@ -95,6 +96,33 @@ export function PlushiePit({
       ? 'done'
       : 'loading',
   );
+
+  // Capability-gated Fullscreen API support (Android Chrome & desktop; hidden when embedded or unsupported)
+  const canFullscreen =
+    syncPageTheme &&
+    typeof document !== 'undefined' &&
+    Boolean(document.fullscreenEnabled);
+
+  useEffect(() => {
+    if (!canFullscreen) return;
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [canFullscreen]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      const target = rootRef.current ?? document.documentElement;
+      target.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+        target.requestFullscreen().catch(() => {});
+      });
+    }
+  }, [canFullscreen]);
 
   const nextIdRef = useRef(2);
   const nextRippleIdRef = useRef(1);
@@ -387,8 +415,11 @@ export function PlushiePit({
           maxCount={safeMaxCount}
           autoFilling={activeAutoFill}
           darkMode={darkMode}
+          canFullscreen={canFullscreen}
+          isFullscreen={isFullscreen}
           onToggleAutoFill={handleToggleAutoFill}
           onToggleDarkMode={handleToggleDarkMode}
+          onToggleFullscreen={handleToggleFullscreen}
           onClear={handleClear}
         />
       )}
