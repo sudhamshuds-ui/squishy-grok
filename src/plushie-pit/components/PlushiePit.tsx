@@ -216,8 +216,8 @@ export function PlushiePit({
         gyroBaseBetaRef.current = THREE.MathUtils.clamp(ev.beta, 12, 72);
       }
 
-      const relGamma = THREE.MathUtils.clamp(ev.gamma / 34, -1, 1);
-      const relBeta = THREE.MathUtils.clamp((ev.beta - gyroBaseBetaRef.current) / 34, -1, 1);
+      const relGamma = THREE.MathUtils.clamp(ev.gamma / 45, -1, 1);
+      const relBeta = THREE.MathUtils.clamp((ev.beta - gyroBaseBetaRef.current) / 45, -1, 1);
 
       // Rotate tilt vector to match current screen orientation (portrait vs landscape)
       const angle = window.screen.orientation?.angle ?? 0;
@@ -234,15 +234,16 @@ export function PlushiePit({
         ty = relBeta;
       }
 
-      // Soft radial deadzone removes micro hand jitter
+      // Soft radial deadzone + gentle quadratic ease so small tilts feel calm & buoyant
       const mag = Math.hypot(tx, ty);
-      if (mag < 0.08) {
+      if (mag < 0.09) {
         tilt.x = 0;
         tilt.y = 0;
       } else {
-        const scaled = Math.min(1, (mag - 0.08) / 0.92);
-        tilt.x = (tx / mag) * scaled;
-        tilt.y = (ty / mag) * scaled;
+        const linear = Math.min(1, (mag - 0.09) / 0.91);
+        const eased = linear * (0.45 + 0.55 * linear);
+        tilt.x = (tx / mag) * eased;
+        tilt.y = (ty / mag) * eased;
       }
     };
 
@@ -516,52 +517,54 @@ export function PlushiePit({
         ))}
       </div>
 
-      {/* Subtle starter gallery cue matching the exact projected invisible 3D bounding box */}
+      {/* Subtle starter gallery cue (desktop shows exact projected dotted box; mobile stays clean edge-to-edge) */}
       <div
         className={clsx('plushie-empty-cue', showStarterCue && 'is-visible')}
         aria-hidden={!showStarterCue}
       >
         <div className="plushie-empty-frame">
-          <svg
-            className="plushie-empty-frame-svg"
-            viewBox={`0 0 ${frameSize.w} ${frameSize.h}`}
-            width="100%"
-            height="100%"
-            aria-hidden="true"
-          >
-            <defs>
-              <mask id={frameMaskId}>
-                <rect
-                  x={1}
-                  y={1}
-                  width={Math.max(2, frameSize.w - 2)}
-                  height={Math.max(2, frameSize.h - 2)}
-                  rx={isMobilePhone ? 24 : 32}
-                  ry={isMobilePhone ? 24 : 32}
-                  fill="none"
-                  stroke="white"
-                  strokeWidth={4}
-                  pathLength={1}
-                  className="plushie-frame-draw-mask"
-                />
-              </mask>
-            </defs>
-            <rect
-              x={1}
-              y={1}
-              width={Math.max(2, frameSize.w - 2)}
-              height={Math.max(2, frameSize.h - 2)}
-              rx={isMobilePhone ? 24 : 32}
-              ry={isMobilePhone ? 24 : 32}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeDasharray="5 5"
-              strokeLinecap="round"
-              mask={`url(#${frameMaskId})`}
-              className="plushie-frame-stroke"
-            />
-          </svg>
+          {!isMobilePhone && (
+            <svg
+              className="plushie-empty-frame-svg"
+              viewBox={`0 0 ${frameSize.w} ${frameSize.h}`}
+              width="100%"
+              height="100%"
+              aria-hidden="true"
+            >
+              <defs>
+                <mask id={frameMaskId}>
+                  <rect
+                    x={1}
+                    y={1}
+                    width={Math.max(2, frameSize.w - 2)}
+                    height={Math.max(2, frameSize.h - 2)}
+                    rx={32}
+                    ry={32}
+                    fill="none"
+                    stroke="white"
+                    strokeWidth={4}
+                    pathLength={1}
+                    className="plushie-frame-draw-mask"
+                  />
+                </mask>
+              </defs>
+              <rect
+                x={1}
+                y={1}
+                width={Math.max(2, frameSize.w - 2)}
+                height={Math.max(2, frameSize.h - 2)}
+                rx={32}
+                ry={32}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                strokeDasharray="5 5"
+                strokeLinecap="round"
+                mask={`url(#${frameMaskId})`}
+                className="plushie-frame-stroke"
+              />
+            </svg>
+          )}
           <p className="plushie-empty-text">
             <span className="plushie-cue-hover">Hover to spawn more bots</span>
             <span className="plushie-cue-touch">Tap or drag to spawn more bots</span>

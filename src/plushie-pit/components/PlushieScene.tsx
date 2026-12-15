@@ -868,16 +868,16 @@ export function PlushieScene({
           }
         }
 
-        // 3b-3. Buoyant zero-G phone gyro tilt drift (snowglobe glide toward tilted edge)
+        // 3b-3. Gentle zero-G phone gyro tilt drift (calm snowglobe glide toward tilted edge)
         if (hasTilt) {
-          const tiltGain = 5.8;
+          const tiltGain = 2.1;
           _tmpForce.x += tiltX * tiltGain;
           _tmpForce.y += tiltY * tiltGain;
           h.body.applyTorqueImpulse(
             {
-              x: -tiltY * 0.055 * mass * dt,
-              y: tiltX * 0.055 * mass * dt,
-              z: -tiltX * 0.045 * mass * dt,
+              x: -tiltY * 0.022 * mass * dt,
+              y: tiltX * 0.022 * mass * dt,
+              z: -tiltX * 0.018 * mass * dt,
             },
             true,
           );
