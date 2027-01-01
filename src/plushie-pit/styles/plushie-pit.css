@@ -250,14 +250,14 @@
   }
 }
 
-/* Floating dock anchor (desktop: tucked cleanly 26px beneath the projected 3D cavity box) */
+/* Floating dock anchor (desktop: tucked cleanly 38px beneath the projected 3D cavity box) */
 .plushie-dock-anchor {
   position: absolute;
   left: 0;
   right: 0;
   top: min(
     calc(
-      50% + var(--plushie-cavity-cy, -28px) + var(--plushie-cavity-h, min(556px, 68vh)) / 2 + 26px
+      50% + var(--plushie-cavity-cy, -28px) + var(--plushie-cavity-h, min(556px, 68vh)) / 2 + 38px
     ),
     calc(100% - 68px)
   );
