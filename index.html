@@ -27,6 +27,17 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600&family=Plus+Jakarta+Sans:wght@500&display=swap"
       rel="stylesheet"
     />
+    <!-- On the portfolio canvas: ctrl or cmd + scroll, and trackpad pinches, zoom the canvas rather than
+         the browser. Does nothing when the page is open by itself, or has used the zoom itself. -->
+    <script>
+      if (window.parent !== window)
+        window.addEventListener('wheel', (e) => {
+          if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented) return;
+          e.preventDefault();
+          const { deltaY, deltaMode, clientX, clientY } = e;
+          window.parent.postMessage({ type: 'canvas-zoom', deltaY, deltaMode, x: clientX / innerWidth, y: clientY / innerHeight }, '*');
+        }, { passive: false });
+    </script>
   </head>
   <body>
     <div id="root"></div>
